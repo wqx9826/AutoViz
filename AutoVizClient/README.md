@@ -21,10 +21,20 @@ ROS2 Humble SQLite3 bag。运行 Client 不需要 ROS2。
   显示母线电流 A、控制器温度 °C、目标 rpm 和实际 rpm。Client 优先使用 Protocol 2.8 的
   `ChassisState.thruster_motor=20`；旧 Server 或旧 bag 缺失它时回退 field 14 的两组尾推，三组
   垂推严格显示 `--`，不会因数据源改变字段、单位或顺序。
-- Protocol 2.7 的“感知信息 -> 最终融合目标”显示 task ID、水雷统计数、目标 ID/分类、参考点
+- Protocol 2.7 的“感知信息 -> 最终融合目标”显示 task ID、水雷统计数、目标 ID/分类（包括
+  `CLASS_MINI_OBSTACLE=4` 的“小型障碍物”）、参考点
   XY、保守半径和渔网边界状态；参考点不是几何中心。实时 TCP 与本地 bag 统一使用
-  `FinalTargetSet`。旧或截断的 FinalTarget CDR 布局仅跳过该 Topic，不影响同一 bag 的其他已支持通道；
+  `FinalTargetSet`。Protocol 2.9 使用 `boundary_polyline=9` 绘制渔网开放折线：至少两点，
+  仅连相邻点、不闭合、不填充；共线点合法，相邻重复点去重。主视图使用 3 px 连接线与
+  每个输入点上的 12 px 空心圆节点，节点屏幕大小不随缩放变化；节点圆不代表物理尺寸。
+  两点显示直线，多点按实际坐标显示折角，悬停节点可查看点序和 XY。空边界回退保守圆，
+  非有限或去重后不足两点的边界标记无效并回退圆。旧 Server 只提供旧 polygon field 6
+  时也显示保守圆，需要更新 Server 才能恢复折线。旧或截断的 FinalTarget CDR 布局仅跳过
+  该 Topic，不影响同一 bag 的其他已支持通道；
   被跳过帧不会替换上一有效目标集，也不会刷新该 Topic 的消息计数或新鲜度。
+- 少数旧 bag 的 `/local_path` CDR 帧存在长度不一致或缺少轨迹数组尾部的情况。预检会跳过这些
+  无法解码的路径帧并显示警告，其他通道继续回放；坏帧不会替换上一条有效路径，也不会刷新路径
+  通道的新鲜度。有效 `/local_path` 帧仍按消息顺序解码和显示。
 - “详细信息 -> TaskParams”采用非对称两栏：左侧固定为基础任务，右侧从上到下紧凑排列爬行
   遥控、航行遥控、推进器调试和配电通路。短小的“爬行遥控”不再被拉伸至基础任务高度，避免
   大块无效留白；所有字段的 optional 缺失显示规则不变。

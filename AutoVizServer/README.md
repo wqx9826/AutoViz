@@ -65,7 +65,7 @@ Client                                      Server
 | topic | v2 数据 | 关键归一化 |
 | --- | --- | --- |
 | `/location` | VehicleState + UnderwaterState | odom_z/depth/离底高度保持独立；附带经纬度与 USBL 诊断 |
-| `/targets/final_objects` | FinalTargetSet（snapshot field 23） | task_id/mine_number、目标 ID/分类、参考点 XY、保守半径及仅渔网适用的边界；旧 ObstacleSet=16 保留但不用于当前消息 |
+| `/targets/final_objects` | FinalTargetSet（snapshot field 23） | task_id/mine_number、目标 ID、0..4 分类（含小型障碍物）、参考点 XY、保守半径及仅渔网适用的开放折线（boundary_polyline=9）；旧 ObstacleSet=16 保留但不用于当前消息 |
 | `/chassis_command` | ControlCommand + UnderwaterCommand | 通用运动与水下命令分层 |
 | `/chassis_states` | ChassisState + UnderwaterChassisState + PlatformDiagnostics + tail telemetry | 反馈角速度按源值透传 |
 | `/system_run_states` | ActionState + UnderwaterCommand | 目标角速度 deg/s 转 rad/s |
@@ -119,3 +119,11 @@ ros2 launch autoviz_server autoviz_server.launch.py
 ```
 
 本协议面向可信局域网可视化，不包含控制下发、TLS、认证、压缩或服务发现。
+
+### 渔网开放折线（Protocol 2.9）
+
+ROS `custom_msgs/FinalTarget.boundary` 按延伸顺序连接相邻 XY 点，最少两点、最多 128 点；不闭合、
+不填充、不要求非零面积。Server 去掉相邻重复点，非有限或去重后不足两点时标记
+无效并回退参考点/半径保守圆；空边界表示未提供。CDR 回放遵循相同规则。
+协议新增 `boundary_polyline=9`，旧 polygon field 6 保留但不再输出；旧 Client 仍能
+连接，但只显示保守圆，需更新 Client 才能显示折线。

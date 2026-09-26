@@ -1,4 +1,4 @@
-# AutoViz Protocol v2.8
+# AutoViz Protocol v2.9
 
 唯一 schema 位于 `AutoVizProto/proto/autoviz/*.proto`，全部使用 proto2 optional/repeated
 与 `package autoviz`。v2 删除 feature v1.1 的订阅和增量状态机，是不兼容升级。
@@ -90,8 +90,15 @@ Client                         Server
 `FinalTargetSet` 适配当前 robot_ws `FinalTargetArray`：集合 header 与每个 target header 必须为
 `odom`；`source_task_id` 与 `mine_number` 仅为感知元数据，不参与 TaskParams 门控。每个 target 的
 `reference_point` 仅是感知参考点、绝非几何中心，`radius_m` 是到外轮廓的有限正保守最大距离。
-同帧 target ID 重复、frame 非 odom、参考点非有限、半径非有限/非正或分类不在 0..3 时拒绝整帧。
-仅 final_class=2（渔网）消费边界：空边界合法并绘制保守圆；无效边界仅该目标回退圆并携带提示。
+同帧 target ID 重复、frame 非 odom、参考点非有限、半径非有限/非正或分类不在 0..4 时拒绝整帧；
+类别 4 为小型障碍物，与类别 1（水雷）、2（渔网）、3（障碍物）一样保留源分类值。
+仅 final_class=2（渔网）消费 `boundary_polyline=9`：按输入顺序连接相邻 XY 点的开放折线，
+不自动连接首尾、不填充、不检查面积。最多 128 个有限点，去掉相邻重复点后至少两点；
+两点线段与多点共线均合法。空边界合法并绘制保守圆；非有限或去重后不足两点时仅该目标
+回退圆并携带提示。2.9 新增 `Polyline2D` 和 field 9，旧 `boundary=6` 保留 Polygon2D
+类型并标记 deprecated，不复用 field number、不重解释旧语义；当前 Adapter 不再输出
+field 6，新 Client 也不再绘制其闭合边界。旧 Client 忽略 field 9 显示保守圆，新 Client
+连接旧 Server 因缺失 field 9 同样回退圆；major 仍为 2，minor 升为 9。
 Server Adapter 与本地 CDR decoder 必须产生相同的集合、回退和拒绝结论。2.7 保持 protocol major=2，
 因此其他旧 v2 字段和旧 bag 通道继续可用；旧 FinalTarget CDR 布局只跳过该 Topic，不阻断 bag 预检。
 2.8 也保持 major=2：Client 优先消费 field 20，缺失时才回退 field 14；旧 bag 未包含三组垂推时它们
@@ -102,7 +109,11 @@ Client 只在一个 FinalTarget CDR frame 完整解码、校验并消费后替�
 `PerceptionState.range_motion_directive` 与 `PerceptionState.inspection_goal` 分别对应来源无关的
 测距运动建议和观察目标，二者不能互相覆盖或在超时时一并清除。前者包含消息自己的任务 ID、
 命令序号、动作、m/s 限速和原因；后者包含消息自己的任务/目标 ID、目标点/观察点（m）、ENU
-rad 航向、到点保持、模式和 m/s 限速。Client 不得以当前 `TaskState.task_id` 过滤这些消息。
+rad 航向和模式。`InspectionGoal.hold_on_arrival` 与 `InspectionGoal.speed_limit_mps` 保留为
+optional 字段：最新 robot_ws 已从 `InspectionRequestGoal` 移除“到点保持”与“限速”，Server 与
+CDR decoder 不再写入这两个字段。当前 `InspectionResponse` 也只有 header、任务/Goal/目标 ID、
+state 和 mode；旧协议的距离/消息 optional 字段不再填充。Client 不得
+以当前 `TaskState.task_id` 过滤这些消息。
 其来源健康状态使用 `DATA_KIND_RANGE_MOTION_DIRECTIVE=12` 和
 `DATA_KIND_INSPECTION_GOAL=13`。旧 2.x 快照不含 `perception_state` 时，Client 必须展示为
 “该 Server 无此信息”，而不是“等待数据”。

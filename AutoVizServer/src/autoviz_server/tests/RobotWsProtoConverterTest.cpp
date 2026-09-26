@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdlib>
+#include <fstream>
 #include <cmath>
 #include <limits>
 #include <thread>
@@ -70,7 +72,7 @@ TEST(RobotWsProtoConverterTest, ConvertsCurrentFinalTargetsAndFusionMetadata)
     source.header.stamp.sec = 5;
     source.task_id = 7;
     source.mine_number = 1;
-    source.targets.resize(2);
+    source.targets.resize(3);
     auto& mine = source.targets[0];
     mine.header.frame_id = "odom";
     mine.target_id = 42;
@@ -89,18 +91,83 @@ TEST(RobotWsProtoConverterTest, ConvertsCurrentFinalTargetsAndFusionMetadata)
     net.boundary[0].x = 3.0; net.boundary[0].y = -3.0;
     net.boundary[1].x = 7.0; net.boundary[1].y = -3.0;
     net.boundary[2].x = 5.0; net.boundary[2].y = 1.0;
+    auto& miniObstacle = source.targets[2];
+    miniObstacle.header.frame_id = "odom";
+    miniObstacle.target_id = 100;
+    miniObstacle.final_class = miniObstacle.CLASS_MINI_OBSTACLE;
+    miniObstacle.reference_point.x = -1.0;
+    miniObstacle.reference_point.y = 3.0;
+    miniObstacle.radius = 0.5;
 
     const auto actual = autoviz_server::RobotWsProtoConverter::finalTargets(
         source, kReceiveTimeNs);
-    ASSERT_EQ(actual.target_size(), 2);
+    ASSERT_EQ(actual.target_size(), 3);
     EXPECT_EQ(actual.source_task_id(), 7U);
     EXPECT_EQ(actual.mine_number(), 1U);
     EXPECT_EQ(actual.target(0).target_id(), 42U);
     EXPECT_EQ(actual.target(0).final_class(), mine.CLASS_MINE);
     EXPECT_DOUBLE_EQ(actual.target(0).reference_point().x_m(), 10.0);
     EXPECT_DOUBLE_EQ(actual.target(0).radius_m(), 3.0);
-    ASSERT_EQ(actual.target(1).boundary().point_size(), 3);
+    ASSERT_EQ(actual.target(1).boundary_polyline().point_size(), 3);
     EXPECT_TRUE(actual.target(1).boundary_valid());
+    EXPECT_EQ(actual.target(2).target_id(), 100U);
+    EXPECT_EQ(actual.target(2).final_class(), miniObstacle.CLASS_MINI_OBSTACLE);
+    EXPECT_DOUBLE_EQ(actual.target(2).radius_m(), 0.5);
+}
+
+TEST(RobotWsProtoConverterTest, PreservesOpenNetPolylines)
+{
+    struct Case { std::vector<std::pair<double, double>> points; int count; bool valid; };
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    const std::vector<Case> cases = {
+        {{{114, -10}, {114, 10}}, 2, true},
+        {{{114, -10}, {114, 0}, {114, 10}}, 3, true},
+        {{{110, -10}, {114, 0}, {118, -10}}, 3, true},
+        {{{114, -10}, {114, -10}, {114, 10}}, 2, true},
+        {{}, 0, true},
+        {{{114, 0}}, 0, false},
+        {{{114, 0}, {114, 0}}, 0, false},
+        {{{114, -10}, {nan, 10}}, 0, false},
+        {{{114, -10}, {114, inf}}, 0, false},
+    };
+    for (std::size_t index = 0; index < cases.size(); ++index) {
+        SCOPED_TRACE(index);
+        const auto& test = cases[index];
+        custom_msgs::msg::FinalTargetArray source;
+        source.header.frame_id = "odom";
+        source.targets.resize(1);
+        auto& net = source.targets.front();
+        net.header.frame_id = "odom";
+        net.target_id = 43;
+        net.final_class = net.CLASS_NET;
+        net.reference_point.x = 114;
+        net.radius = 10;
+        for (const auto& xy : test.points) {
+            custom_msgs::msg::Point point;
+            point.x = xy.first;
+            point.y = xy.second;
+            net.boundary.push_back(point);
+        }
+        const auto result = autoviz_server::RobotWsProtoConverter::finalTargets(source, kReceiveTimeNs);
+        ASSERT_EQ(result.target_size(), 1);
+        const auto& target = result.target(0);
+        EXPECT_EQ(target.boundary_valid(), test.valid);
+        EXPECT_EQ(target.boundary_polyline().point_size(), test.count);
+        if (test.count > 0) {
+            EXPECT_DOUBLE_EQ(target.boundary_polyline().point(0).x_m(), test.points.front().first);
+            EXPECT_DOUBLE_EQ(target.boundary_polyline().point(test.count - 1).y_m(), test.points.back().second);
+        }
+        // Optional cross-process fixture: the ROS-free CDR tests compare the
+        // actual Server result against the same input decoded from a bag.
+        if (const char* directory = std::getenv("AUTOVIZ_NET_FIXTURES")) {
+            auto fixture = target;
+            fixture.clear_header();
+            fixture.set_boundary_valid(fixture.boundary_valid());
+            std::ofstream file(std::string(directory) + "/net-" + std::to_string(index) + ".pb", std::ios::binary);
+            ASSERT_TRUE(fixture.SerializeToOstream(&file));
+        }
+    }
 }
 
 TEST(RobotWsProtoConverterTest, RejectsInvalidFinalTargetFrameAndFallsBackForInvalidNetBoundary)
@@ -174,9 +241,7 @@ TEST(RobotWsProtoConverterTest, ConvertsPerceptionRequests)
     inspectionSource.goal_point.y = 5.0;
     inspectionSource.goal_point.z = -1.0;
     inspectionSource.goal_heading = 1.25;
-    inspectionSource.hold_on_arrival = true;
     inspectionSource.mode = inspectionSource.MODE_OBSERVE;
-    inspectionSource.speed_limit = 0.4F;
     const auto inspection = autoviz_server::RobotWsProtoConverter::inspectionGoal(
         inspectionSource, kReceiveTimeNs);
     EXPECT_EQ(inspection.header().source_time_ns(), kReceiveTimeNs);
@@ -186,9 +251,7 @@ TEST(RobotWsProtoConverterTest, ConvertsPerceptionRequests)
     EXPECT_DOUBLE_EQ(inspection.target_position().z_m(), -3.0);
     EXPECT_DOUBLE_EQ(inspection.observation_position().z_m(), -1.0);
     EXPECT_DOUBLE_EQ(inspection.target_heading_rad(), 1.25);
-    EXPECT_TRUE(inspection.hold_on_arrival());
     EXPECT_EQ(inspection.mode(), autoviz::InspectionGoal::MODE_OBSERVE);
-    EXPECT_NEAR(inspection.speed_limit_mps(), 0.4, 1.0e-6);
 
     rangeSource.speed_limit_mps = std::numeric_limits<float>::quiet_NaN();
     EXPECT_TRUE(std::isnan(
@@ -196,11 +259,9 @@ TEST(RobotWsProtoConverterTest, ConvertsPerceptionRequests)
             rangeSource, kReceiveTimeNs).speed_limit_mps()));
 
     inspectionSource.goal_heading = std::numeric_limits<double>::quiet_NaN();
-    inspectionSource.speed_limit = std::numeric_limits<float>::infinity();
     const auto nonFiniteInspection = autoviz_server::RobotWsProtoConverter::inspectionGoal(
         inspectionSource, kReceiveTimeNs);
     EXPECT_TRUE(std::isnan(nonFiniteInspection.target_heading_rad()));
-    EXPECT_TRUE(std::isinf(nonFiniteInspection.speed_limit_mps()));
 }
 
 TEST(RobotWsProtoConverterTest, ConvertsCommonAndUnderwaterControlCommand)
@@ -507,16 +568,20 @@ TEST(RobotWsProtoConverterTest, ConvertsLocalAndGlobalPaths)
     local.header.stamp.sec = 10;
     local.goal_uuid = "goal-local";
     local.trajectory.resize(2);
-    local.trajectory[0].pose.position.x = 1.0;
-    local.trajectory[0].pose.orientation.w = 1.0;
-    local.trajectory[0].velocity.linear.x = 0.5;
-    local.trajectory[0].acceleration.linear.x = 0.1;
-    local.trajectory[1].pose.position.x = 4.0;
-    local.trajectory[1].pose.position.y = 4.0;
-    local.trajectory[1].pose.orientation.z = std::sin(kPi / 4.0);
-    local.trajectory[1].pose.orientation.w = std::cos(kPi / 4.0);
-    local.trajectory[1].time_from_start.sec = 2;
-    local.trajectory[1].time_from_start.nanosec = 500000000;
+    local.is_reverse = true;
+    local.trajectory[0].x = 1.0;
+    local.trajectory[0].y = 2.0;
+    local.trajectory[0].theta = 0.1;
+    local.trajectory[0].v = 0.5;
+    local.trajectory[0].a = 0.1;
+    local.trajectory[0].dt.sec = 0;
+    local.trajectory[0].dt.nanosec = 100000000;
+    local.trajectory[1].x = 4.0;
+    local.trajectory[1].y = 4.0;
+    local.trajectory[1].theta = kPi / 2.0;
+    local.trajectory[1].dt.sec = 2;
+    local.trajectory[1].dt.nanosec = 500000000;
+    local.trajectory[1].s = 5.0;
 
     const auto localActual = autoviz_server::RobotWsProtoConverter::localTrajectory(
         local, kReceiveTimeNs);

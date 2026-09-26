@@ -175,13 +175,13 @@ TEST(ProtocolEnvelopeTest, PreservesV2HandshakeCapabilitiesAndFullSnapshot)
     finalTarget->mutable_reference_point()->set_x_m(1.0);
     finalTarget->mutable_reference_point()->set_y_m(-2.0);
     finalTarget->set_radius_m(3.0);
-    auto* boundaryPoint = finalTarget->mutable_boundary()->add_point();
+    auto* boundaryPoint = finalTarget->mutable_boundary_polyline()->add_point();
     boundaryPoint->set_x_m(0.0);
     boundaryPoint->set_y_m(0.0);
-    boundaryPoint = finalTarget->mutable_boundary()->add_point();
+    boundaryPoint = finalTarget->mutable_boundary_polyline()->add_point();
     boundaryPoint->set_x_m(1.0);
     boundaryPoint->set_y_m(0.0);
-    boundaryPoint = finalTarget->mutable_boundary()->add_point();
+    boundaryPoint = finalTarget->mutable_boundary_polyline()->add_point();
     boundaryPoint->set_x_m(0.0);
     boundaryPoint->set_y_m(1.0);
     auto* inspection = snapshot->mutable_perception_state()->mutable_inspection_goal();
@@ -192,9 +192,7 @@ TEST(ProtocolEnvelopeTest, PreservesV2HandshakeCapabilitiesAndFullSnapshot)
     inspection->mutable_target_position()->set_z_m(-3.0);
     inspection->mutable_observation_position()->set_z_m(-1.0);
     inspection->set_target_heading_rad(1.2);
-    inspection->set_hold_on_arrival(true);
     inspection->set_mode(wire::InspectionGoal::MODE_OBSERVE);
-    inspection->set_speed_limit_mps(0.4);
 
     wire::FrameBytes stream;
     for (const auto& envelope : expected) {
@@ -207,8 +205,8 @@ TEST(ProtocolEnvelopeTest, PreservesV2HandshakeCapabilitiesAndFullSnapshot)
     ASSERT_TRUE(decoder.decode(stream, decoded, error)) << error;
     ASSERT_EQ(decoded.size(), expected.size());
     EXPECT_EQ(decoded[0].client_hello().protocol_major(), 2U);
-    EXPECT_EQ(decoded[0].client_hello().protocol_minor(), 8U);
-    EXPECT_EQ(decoded[1].server_hello().protocol_minor(), 8U);
+    EXPECT_EQ(decoded[0].client_hello().protocol_minor(), 9U);
+    EXPECT_EQ(decoded[1].server_hello().protocol_minor(), 9U);
     EXPECT_EQ(decoded[1].server_hello().capability(1),
               wire::CAPABILITY_UNDERWATER_SYSTEM);
     const auto& actual = decoded[2].snapshot();
@@ -233,14 +231,14 @@ TEST(ProtocolEnvelopeTest, PreservesV2HandshakeCapabilitiesAndFullSnapshot)
               wire::RangeMotionDirective::MOTION_SLOW);
     EXPECT_EQ(actual.perception_state().inspection_goal().target_id(), 42U);
     EXPECT_DOUBLE_EQ(actual.perception_state().inspection_goal().target_position().z_m(), -3.0);
-    EXPECT_DOUBLE_EQ(actual.perception_state().inspection_goal().speed_limit_mps(), 0.4);
+    EXPECT_EQ(actual.perception_state().inspection_goal().mode(), wire::InspectionGoal::MODE_OBSERVE);
     ASSERT_TRUE(actual.has_final_targets());
     EXPECT_EQ(actual.final_targets().mine_number(), 2U);
     ASSERT_EQ(actual.final_targets().target_size(), 1);
     EXPECT_DOUBLE_EQ(actual.final_targets().target(0).radius_m(), 3.0);
-    ASSERT_EQ(actual.final_targets().target(0).boundary().point_size(), 3);
-    EXPECT_DOUBLE_EQ(actual.final_targets().target(0).boundary().point(1).x_m(), 1.0);
-    EXPECT_DOUBLE_EQ(actual.final_targets().target(0).boundary().point(2).y_m(), 1.0);
+    ASSERT_EQ(actual.final_targets().target(0).boundary_polyline().point_size(), 3);
+    EXPECT_DOUBLE_EQ(actual.final_targets().target(0).boundary_polyline().point(1).x_m(), 1.0);
+    EXPECT_DOUBLE_EQ(actual.final_targets().target(0).boundary_polyline().point(2).y_m(), 1.0);
 }
 
 TEST(ProtocolEnvelopeTest, AcceptsOldSnapshotWithoutPerceptionState)
@@ -265,7 +263,7 @@ TEST(ProtocolEnvelopeTest, AcceptsOldSnapshotWithoutPerceptionState)
 TEST(ProtocolVersionTest, AcceptsOnlyV2MajorVersion)
 {
     EXPECT_EQ(wire::kProtocolMajor, 2U);
-    EXPECT_EQ(wire::kProtocolMinor, 8U);
+    EXPECT_EQ(wire::kProtocolMinor, 9U);
     EXPECT_TRUE(wire::isProtocolMajorCompatible(2U));
     EXPECT_FALSE(wire::isProtocolMajorCompatible(1U));
 }

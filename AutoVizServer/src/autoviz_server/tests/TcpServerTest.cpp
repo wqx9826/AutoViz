@@ -211,6 +211,52 @@ TEST(VisualizationServerTest, RequiresHelloThenSendsHelloAndLatestSnapshot)
     server.stop();
 }
 
+TEST(VisualizationServerTest, ReconnectsWithOpenNetSnapshotAndClearsMissingFields)
+{
+    autoviz_server::VisualizationServer server;
+    ASSERT_TRUE(server.start(testConfig(), testIdentity()));
+    const auto firstSession = server.sessionId();
+    autoviz::VisualizationSnapshot snapshot;
+    auto* net = snapshot.mutable_final_targets()->add_target();
+    net->set_target_id(3);
+    net->set_final_class(2);
+    net->set_radius_m(10);
+    for (double y : {-10.0, 10.0}) {
+        auto* point = net->mutable_boundary_polyline()->add_point();
+        point->set_x_m(114);
+        point->set_y_m(y);
+    }
+    server.publishSnapshot(snapshot);
+    // A fresh connection and a reconnect both receive the full open polyline.
+    for (int connection = 0; connection < 2; ++connection) {
+        TestClient client;
+        ASSERT_TRUE(client.connect(server.boundPort()));
+        ASSERT_TRUE(client.send(hello()));
+        autoviz::Envelope received;
+        ASSERT_TRUE(client.readUntil(received, [](const auto& item) { return item.has_snapshot(); }));
+        EXPECT_EQ(received.snapshot().session_id(), firstSession);
+        ASSERT_EQ(received.snapshot().final_targets().target_size(), 1);
+        const auto& line = received.snapshot().final_targets().target(0).boundary_polyline();
+        ASSERT_EQ(line.point_size(), 2);
+        EXPECT_DOUBLE_EQ(line.point(0).x_m(), 114);
+        EXPECT_DOUBLE_EQ(line.point(0).y_m(), -10);
+        EXPECT_DOUBLE_EQ(line.point(1).y_m(), 10);
+    }
+    ASSERT_TRUE(waitForClientCount(server, 0));
+    server.stop();
+    ASSERT_TRUE(server.start(testConfig(), testIdentity()));
+    EXPECT_NE(server.sessionId(), firstSession);
+    server.publishSnapshot({});
+    TestClient client;
+    ASSERT_TRUE(client.connect(server.boundPort()));
+    ASSERT_TRUE(client.send(hello()));
+    autoviz::Envelope received;
+    ASSERT_TRUE(client.readUntil(received, [](const auto& item) { return item.has_snapshot(); }));
+    EXPECT_EQ(received.snapshot().session_id(), server.sessionId());
+    EXPECT_FALSE(received.snapshot().has_final_targets());
+    server.stop();
+}
+
 TEST(VisualizationServerTest, RejectsIncompatibleMajorAndClosesClient)
 {
     autoviz_server::VisualizationServer server;

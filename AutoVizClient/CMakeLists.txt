@@ -161,6 +161,10 @@ endif()
 
 add_executable(AutoVizControlStatusUiTests
     tests/ControlStatusUiMain.cpp
+    src/core/render/SceneManager.cpp
+    src/ui/VisualizationView.cpp
+    src/ui/playback/PlaybackSpeedWidget.cpp
+    src/ui/theme/UiThemeManager.cpp
     src/core/model/VehicleState.cpp
     src/core/model/PathTypes.cpp
     src/core/model/ObstacleTypes.cpp

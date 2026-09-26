@@ -263,6 +263,7 @@ bool DataManager::resetVisualizationData(VisualizationInputSource inputSource)
     m_snapshot.finalTargetSetRuntimeStatus = model::FinalTargetSetRuntimeStatus{};
     m_snapshot.rangeMotionRuntimeStatus = model::RangeMotionRuntimeStatus{};
     m_snapshot.inspectionGoalRuntimeStatus = model::InspectionGoalRuntimeStatus{};
+    m_snapshot.inspectionResponseRuntimeStatus = model::InspectionResponseRuntimeStatus{};
     m_snapshot.controlCmd = model::ControlCmd{};
     m_snapshot.topicStatuses = model::TopicStatusList{};
     m_snapshot.localizationStatus = model::LocalizationStatus{};

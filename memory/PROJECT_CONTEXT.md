@@ -15,7 +15,7 @@ Windows 开发基线统一为 Qt 6.10、Qt Kit 自带 MinGW 13.1 和同工具链
 静态库；Qt Creator/CLion 必须选择该编译器，禁止混入 MSYS2 UCRT64 的 protobuf/Abseil
 二进制。Linux Client 保持 Qt5，并使用 Linux 本机工具链重建自己的协议 SDK。
 
-协议为 2.8，不兼容 feature v1.1，不实现双栈。2.5 通过 `VisualizationSnapshot.perception_state=22`
+协议为 2.9，不兼容 feature v1.1，不实现双栈。2.5 通过 `VisualizationSnapshot.perception_state=22`
 兼容扩展感知请求；2.6 删除了重复推导的控制事件和不具备独立来源的任务启动脉冲，并保留其 field number；2.7
 新增 optional `VisualizationSnapshot.final_targets=23`，不修改旧 `obstacles=16`；2.8 新增
 `ChassisState.thruster_motor=20` 的五组通用推进器反馈，保留 field 14 两组旧尾推语义。因此其他 v2
@@ -48,7 +48,7 @@ SystemRunStates 目标角速度从 deg/s 转 rad/s；ChassisStates 与 Location 
 `VehicleState` 还可选携带 WGS-84 经度/纬度（度）以及 USBL 解算位置（m）；这些值仅用于
 定位详情，不替代 odom 坐标或三种垂向量。`TaskState.remote_control` 承载来源无关的人工操纵、
 推进器调试和固定顺序的配电通路指令；Client 只读显示，绝不经该协议下发控制。`FinalTargetSet`
-承载当前融合目标的 task ID、水雷统计、参考点 XY、保守半径及仅渔网适用的边界；参考点不代表
+承载当前融合目标的 task ID、水雷统计、参考点 XY、保守半径及仅渔网适用的开放折线；参考点不代表
 几何中心。Server 与本地 rosbag Adapter 必须产生完全相同的字段语义。
 
 ## 当前 UI
@@ -109,3 +109,7 @@ Client 图标保存在 `AutoVizClient/assets/autoviz_icon.png`，是透明 RGBA 
 - AutoVizClient 构建目录固定为 `AutoVizClient/build`。
 - AutoVizServer 在 `AutoVizServer` 目录使用 `colcon build`，产物位于 Server 自己的
   `build/`、`install/` 和 `log/`。
+
+Protocol 2.9 的渔网使用 `FinalTarget.boundary_polyline=9`（开放折线）。最多 128 个有限
+XY 点，去除相邻重复点后至少两点；共线合法，不闭合、不填充。旧 polygon field 6
+保留原语义但不再输出/绘制；跨新旧 Server/Client 组合保守回退圆，同步升级后显示折线。

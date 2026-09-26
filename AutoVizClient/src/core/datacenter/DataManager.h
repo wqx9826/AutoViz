@@ -49,6 +49,7 @@ struct VisualizationSnapshot {
     model::FinalTargetSetRuntimeStatus finalTargetSetRuntimeStatus;
     model::RangeMotionRuntimeStatus rangeMotionRuntimeStatus;
     model::InspectionGoalRuntimeStatus inspectionGoalRuntimeStatus;
+    model::InspectionResponseRuntimeStatus inspectionResponseRuntimeStatus;
     model::ControlCmd controlCmd;
     model::TopicStatusList topicStatuses;
     model::LocalizationStatus localizationStatus;

@@ -91,6 +91,11 @@ void VisualizationView::setBackgroundColor(const QColor& color)
     viewport()->update();
 }
 
+QColor VisualizationView::backgroundColor() const
+{
+    return m_backgroundColor;
+}
+
 void VisualizationView::setGridVisible(bool visible)
 {
     m_gridVisible = visible;

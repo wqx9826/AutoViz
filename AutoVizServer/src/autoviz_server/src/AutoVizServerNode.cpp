@@ -47,6 +47,8 @@ AutoVizServerNode::AutoVizServerNode()
         "topics.range_motion_request", "/detection/range_motion_request");
     m_topics.inspectionGoal = declare_parameter<std::string>(
         "topics.inspection_request_goal", "/detection/inspection_request_goal");
+    m_topics.inspectionResponse = declare_parameter<std::string>(
+        "topics.inspection_response", "/navigation/inspection_response");
     m_topics.controlCommand = declare_parameter<std::string>(
         "topics.control_command", "/chassis_command");
     m_topics.chassisState = declare_parameter<std::string>(
@@ -71,6 +73,7 @@ AutoVizServerNode::AutoVizServerNode()
         {m_topics.obstacles, "custom_msgs/msg/FinalTargetArray", wire::DATA_KIND_OBSTACLES},
         {m_topics.rangeMotionDirective, "custom_msgs/msg/RangeMotionRequest", wire::DATA_KIND_RANGE_MOTION_DIRECTIVE},
         {m_topics.inspectionGoal, "custom_msgs/msg/InspectionRequestGoal", wire::DATA_KIND_INSPECTION_GOAL},
+        {m_topics.inspectionResponse, "custom_msgs/msg/InspectionResponse", wire::DATA_KIND_INSPECTION_RESPONSE},
         {m_topics.controlCommand, "custom_msgs/msg/ChassisCommand", wire::DATA_KIND_CONTROL_COMMAND},
         {m_topics.chassisState, "custom_msgs/msg/ChassisStates", wire::DATA_KIND_CHASSIS_STATE},
         {m_topics.actionState, "custom_msgs/msg/SystemRunStates", wire::DATA_KIND_ACTION_STATE},
@@ -150,6 +153,9 @@ void AutoVizServerNode::createSubscriptions()
     m_inspectionGoalSubscription = create_subscription<custom_msgs::msg::InspectionRequestGoal>(
         m_topics.inspectionGoal, latestQos,
         std::bind(&AutoVizServerNode::onInspectionGoal, this, std::placeholders::_1));
+    m_inspectionResponseSubscription = create_subscription<custom_msgs::msg::InspectionResponse>(
+        m_topics.inspectionResponse, latestQos,
+        std::bind(&AutoVizServerNode::onInspectionResponse, this, std::placeholders::_1));
     m_controlSubscription = create_subscription<custom_msgs::msg::ChassisCommand>(
         m_topics.controlCommand, controlAuditQos,
         std::bind(&AutoVizServerNode::onControl, this, std::placeholders::_1));
@@ -229,6 +235,15 @@ void AutoVizServerNode::onInspectionGoal(
     const auto receiveTimeNs = nowNs();
     m_store->updateInspectionGoal(
         RobotWsProtoConverter::inspectionGoal(*message, receiveTimeNs), receiveTimeNs);
+}
+
+void AutoVizServerNode::onInspectionResponse(
+    custom_msgs::msg::InspectionResponse::ConstSharedPtr message)
+{
+    if (!message) return;
+    const auto receiveTimeNs = nowNs();
+    m_store->updateInspectionResponse(
+        RobotWsProtoConverter::inspectionResponse(*message, receiveTimeNs), receiveTimeNs);
 }
 
 void AutoVizServerNode::onControl(custom_msgs::msg::ChassisCommand::ConstSharedPtr message)

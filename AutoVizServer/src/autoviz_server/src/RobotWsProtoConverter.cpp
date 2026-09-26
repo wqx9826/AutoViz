@@ -258,15 +258,17 @@ bool hasValidRadius(const custom_msgs::msg::FinalTarget& target)
 
 bool hasValidBoundary(const custom_msgs::msg::FinalTarget& target)
 {
-    if (target.boundary.size() < 3 || target.boundary.size() > 128) return false;
-    double twiceArea = 0.0;
+    if (target.boundary.size() < 2 || target.boundary.size() > 128) return false;
+    bool hasSegment = false;
     for (std::size_t index = 0; index < target.boundary.size(); ++index) {
         const auto& point = target.boundary[index];
-        const auto& next = target.boundary[(index + 1) % target.boundary.size()];
         if (!std::isfinite(point.x) || !std::isfinite(point.y)) return false;
-        twiceArea += point.x * next.y - next.x * point.y;
+        if (index > 0) {
+            const auto& previous = target.boundary[index - 1];
+            hasSegment = hasSegment || point.x != previous.x || point.y != previous.y;
+        }
     }
-    return std::isfinite(twiceArea) && std::abs(twiceArea) > 1.0e-9;
+    return hasSegment;
 }
 
 // 把 canonical 32 位 hex 转成 robot_ws 用 %x 逐字节格式化会得到的 lossy 形式：
@@ -375,7 +377,7 @@ wire::FinalTargetSet RobotWsProtoConverter::finalTargets(
                                         + std::to_string(source.target_id) + ")");
             return result;
         }
-        if (source.final_class > custom_msgs::msg::FinalTarget::CLASS_OBSTACLE) {
+        if (source.final_class > custom_msgs::msg::FinalTarget::CLASS_MINI_OBSTACLE) {
             result.set_rejection_reason("final target set rejected: invalid final_class (target_id="
                                         + std::to_string(source.target_id) + ")");
             return result;
@@ -396,7 +398,12 @@ wire::FinalTargetSet RobotWsProtoConverter::finalTargets(
             } else if (hasValidBoundary(source)) {
                 target->set_boundary_valid(true);
                 for (const auto& point : source.boundary) {
-                    auto* vertex = target->mutable_boundary()->add_point();
+                    auto* polyline = target->mutable_boundary_polyline();
+                    if (polyline->point_size() > 0) {
+                        const auto& previous = polyline->point(polyline->point_size() - 1);
+                        if (point.x == previous.x_m() && point.y == previous.y_m()) continue;
+                    }
+                    auto* vertex = polyline->add_point();
                     vertex->set_x_m(point.x);
                     vertex->set_y_m(point.y);
                 }
@@ -441,9 +448,30 @@ wire::InspectionGoal RobotWsProtoConverter::inspectionGoal(
     observation->set_y_m(message.goal_point.y);
     observation->set_z_m(message.goal_point.z);
     result.set_target_heading_rad(message.goal_heading);
-    result.set_hold_on_arrival(message.hold_on_arrival);
     result.set_mode(static_cast<wire::InspectionGoal::Mode>(message.mode));
-    result.set_speed_limit_mps(message.speed_limit);
+    return result;
+}
+
+wire::InspectionResponse RobotWsProtoConverter::inspectionResponse(
+    const custom_msgs::msg::InspectionResponse& message, std::uint64_t receiveTimeNs)
+{
+    wire::InspectionResponse result;
+    fillHeader(result.mutable_header(), rosStampNs(message.header.stamp, receiveTimeNs),
+               receiveTimeNs, "robot_ws.inspection_response", message.header.frame_id);
+    result.set_task_id(message.task_id);
+    result.set_goal_id(message.goal_id);
+    result.set_target_id(message.target_id);
+    switch (message.state) {
+    case custom_msgs::msg::InspectionResponse::STATE_MOVING:
+        result.set_state(wire::InspectionResponse::STATE_MOVING); break;
+    case custom_msgs::msg::InspectionResponse::STATE_ARRIVED:
+        result.set_state(wire::InspectionResponse::STATE_ARRIVED); break;
+    case custom_msgs::msg::InspectionResponse::STATE_FAILED:
+        result.set_state(wire::InspectionResponse::STATE_FAILED); break;
+    default:
+        result.set_state(wire::InspectionResponse::STATE_UNKNOWN); break;
+    }
+    result.set_mode(static_cast<wire::InspectionGoal::Mode>(message.mode));
     return result;
 }
 
@@ -713,24 +741,27 @@ wire::Trajectory RobotWsProtoConverter::localTrajectory(
                "robot_ws.local_path", message.header.frame_id);
     trajectory.set_kind(wire::Trajectory::KIND_LOCAL);
     trajectory.set_goal_id(message.goal_uuid);
+    trajectory.set_is_reverse(message.is_reverse);
     for (const auto& source : message.trajectory) {
         auto* point = trajectory.add_point();
         auto* path = point->mutable_path_point();
-        path->mutable_position()->set_x_m(source.pose.position.x);
-        path->mutable_position()->set_y_m(source.pose.position.y);
-        path->mutable_position()->set_z_m(source.pose.position.z);
-        path->set_heading_rad(yawFromQuaternion(source.pose.orientation));
-        fillPose(point->mutable_pose(), source.pose);
-        fillTwist(point->mutable_velocity_3d(), source.velocity);
-        fillTwist(point->mutable_acceleration_3d(), source.acceleration);
-        point->set_speed_mps(source.velocity.linear.x);
-        point->set_acceleration_mps2(source.acceleration.linear.x);
-        const double relative = static_cast<double>(source.time_from_start.sec)
-                                + static_cast<double>(source.time_from_start.nanosec) * 1e-9;
+        path->mutable_position()->set_x_m(source.x);
+        path->mutable_position()->set_y_m(source.y);
+        path->set_heading_rad(source.theta);
+        path->set_curvature_per_m(source.kappa);
+        path->set_curvature_derivative_per_m2(source.dkappa);
+        path->set_accumulated_s_m(source.s);
+        point->set_speed_mps(source.v);
+        point->set_acceleration_mps2(source.a);
+        point->set_jerk_mps3(source.jerk);
+        const double relative = static_cast<double>(source.dt.sec)
+                                + static_cast<double>(source.dt.nanosec) * 1e-9;
         point->set_relative_time_s(relative);
         point->set_absolute_time_s(static_cast<double>(sourceTimeNs) * 1e-9 + relative);
     }
-    trajectory.set_total_length_m(polylineLength(trajectory));
+    trajectory.set_total_length_m(trajectory.point_size() > 0
+                                      ? trajectory.point(trajectory.point_size() - 1).path_point().accumulated_s_m()
+                                      : 0.0);
     if (trajectory.point_size() > 0) {
         trajectory.set_total_time_s(trajectory.point(trajectory.point_size() - 1).relative_time_s());
     }

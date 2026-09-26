@@ -112,6 +112,14 @@ void SnapshotStore::updateInspectionGoal(wire::InspectionGoal value,
     record(wire::DATA_KIND_INSPECTION_GOAL, receiveTimeNs);
 }
 
+void SnapshotStore::updateInspectionResponse(wire::InspectionResponse value,
+                                              std::uint64_t receiveTimeNs)
+{
+    value.mutable_header()->set_sequence(nextSequence(wire::DATA_KIND_INSPECTION_RESPONSE));
+    m_snapshot.mutable_perception_state()->mutable_inspection_response()->Swap(&value);
+    record(wire::DATA_KIND_INSPECTION_RESPONSE, receiveTimeNs);
+}
+
 void SnapshotStore::updateActionState(wire::ActionState value, std::uint64_t receiveTimeNs)
 {
     value.mutable_header()->set_sequence(nextSequence(wire::DATA_KIND_ACTION_STATE));
@@ -281,7 +289,18 @@ void SnapshotStore::clear(wire::DataKind dataKind)
     case wire::DATA_KIND_INSPECTION_GOAL:
         if (m_snapshot.has_perception_state()) {
             m_snapshot.mutable_perception_state()->clear_inspection_goal();
-            if (!m_snapshot.perception_state().has_range_motion_directive()) {
+            if (!m_snapshot.perception_state().has_range_motion_directive()
+                && !m_snapshot.perception_state().has_inspection_response()) {
+                m_snapshot.clear_perception_state();
+            }
+        }
+        break;
+    case wire::DATA_KIND_INSPECTION_RESPONSE:
+        if (m_snapshot.has_perception_state()) {
+            m_snapshot.mutable_perception_state()->clear_inspection_response();
+            if (!m_snapshot.perception_state().has_range_motion_directive()
+                && !m_snapshot.perception_state().has_inspection_goal()
+                ) {
                 m_snapshot.clear_perception_state();
             }
         }

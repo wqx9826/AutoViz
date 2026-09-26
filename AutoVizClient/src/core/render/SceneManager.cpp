@@ -652,6 +652,40 @@ void SceneManager::drawReferenceLine(const autoviz::model::ReferenceLine& refere
 void SceneManager::drawObstacles(const autoviz::model::ObstacleList& obstacles)
 {
     for (const auto& obstacle : obstacles) {
+        if (obstacle.shape == autoviz::model::ObstacleShapeType::Polyline && obstacle.polyline.size() >= 2) {
+            QPainterPath path;
+            path.moveTo(toScenePoint(obstacle.polyline.front()));
+            for (int index = 1; index < obstacle.polyline.size(); ++index) {
+                path.lineTo(toScenePoint(obstacle.polyline.at(index)));
+            }
+            const QColor color("#ef476f");
+            QPen pen(color, 3.0);
+            pen.setCosmetic(true);
+            pen.setCapStyle(Qt::RoundCap);
+            pen.setJoinStyle(Qt::RoundJoin);
+            auto* item = m_scene->addPath(path, pen, Qt::NoBrush);
+            item->setZValue(10.0);
+            item->setToolTip(QStringLiteral("%1\nid=%2\n开放折线（%3 个点）")
+                                 .arg(obstacle.classLabel).arg(obstacle.id).arg(obstacle.polyline.size()));
+            includeVisibleContentBounds(item->sceneBoundingRect());
+            // These rings identify measured vertices, not physical obstacle
+            // radii. Keep their screen size constant while zooming. The view
+            // background masks the connecting line inside each hollow ring.
+            for (int index = 0; index < obstacle.polyline.size(); ++index) {
+                const auto& point = obstacle.polyline.at(index);
+                auto* node = m_scene->addEllipse(-6.0, -6.0, 12.0, 12.0,
+                                                  QPen(color, 1.8),
+                                                  QBrush(m_view->backgroundColor()));
+                node->setPos(toScenePoint(point));
+                node->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
+                node->setZValue(11.0);
+                node->setToolTip(QStringLiteral("%1 id=%2\n节点 %3/%4\nX=%5 m，Y=%6 m")
+                                     .arg(obstacle.classLabel).arg(obstacle.id)
+                                     .arg(index + 1).arg(obstacle.polyline.size())
+                                     .arg(point.x, 0, 'f', 2).arg(point.y, 0, 'f', 2));
+            }
+            continue;
+        }
         if (obstacle.shape == autoviz::model::ObstacleShapeType::Polygon && !obstacle.polygon.vertices.isEmpty()) {
             QPolygonF polygon;
             for (const auto& point : obstacle.polygon.vertices) {

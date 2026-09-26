@@ -1,6 +1,9 @@
 #include <QApplication>
 #include <QEventLoop>
 #include <QGroupBox>
+#include <QGraphicsPathItem>
+#include <QGraphicsEllipseItem>
+#include <QGraphicsScene>
 #include <QLabel>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -13,13 +16,130 @@
 #include <limits>
 
 #include "core/datacenter/DataManager.h"
+#include "core/network/ProtocolModelConverter.h"
+#include "core/render/SceneManager.h"
 #include "core/playback/LocalRosbagPlaybackSource.h"
+#include "ui/VisualizationView.h"
 #include "ui/status/BottomStatusPanel.h"
+#include "ui/theme/UiThemeManager.h"
 
 namespace {
 
 using autoviz::datacenter::VisualizationInputSource;
 using autoviz::datacenter::VisualizationSnapshot;
+
+bool runNetRenderingChecks(QTextStream& error)
+{
+    VisualizationView view;
+    view.resize(900, 600);
+    view.show();
+    QApplication::processEvents();
+    autoviz::render::SceneManager scene(&view);
+    scene.initializeScene();
+    auto& theme = autoviz::ui::theme::UiThemeManager::instance();
+    theme.setMode(autoviz::ui::theme::ThemeMode::Light);
+    view.applyTheme(theme.effectivePalette());
+    const QVector<autoviz::model::Polyline2D> cases = {
+        {{114, -10}, {114, 10}},
+        {{110, -10}, {114, 0}, {118, -10}},
+        {{114, -10}, {114, 0}, {114, 10}},
+        {{110, 10}, {122, 4}, {118, -6}, {108, -14}},
+    };
+    int previewIndex = 0;
+    for (const auto& points : cases) {
+        ::autoviz::VisualizationSnapshot wire;
+        auto* net = wire.mutable_final_targets()->add_target();
+        net->set_target_id(3);
+        net->set_final_class(2);
+        net->mutable_reference_point()->set_x_m(114);
+        net->mutable_reference_point()->set_y_m(0);
+        net->set_radius_m(10);
+        for (const auto& point : points) {
+            auto* vertex = net->mutable_boundary_polyline()->add_point();
+            vertex->set_x_m(point.x);
+            vertex->set_y_m(point.y);
+        }
+        scene.updateScene(autoviz::network::ProtocolModelConverter::toModelSnapshot(wire));
+        QGraphicsPathItem* line = nullptr;
+        QVector<QGraphicsEllipseItem*> nodes;
+        for (auto* item : view.scene()->items()) {
+            if (auto* node = qgraphicsitem_cast<QGraphicsEllipseItem*>(item)) {
+                if (node->flags().testFlag(QGraphicsItem::ItemIgnoresTransformations)) nodes.push_back(node);
+            }
+            if (auto* path = qgraphicsitem_cast<QGraphicsPathItem*>(item)) {
+                if (line != nullptr) {
+                    error << "unexpected extra net path\n";
+                    return false;
+                }
+                line = path;
+            }
+        }
+        if (line == nullptr || line->path().elementCount() != points.size()
+            || line->brush().style() != Qt::NoBrush || nodes.size() != points.size()) {
+            error << "net must render as one unfilled open path with no closing edge\n";
+            return false;
+        }
+        for (int index = 0; index < points.size(); ++index) {
+            const auto element = line->path().elementAt(index);
+            if (element.x != points[index].x || element.y != -points[index].y
+                || (index > 0 && !element.isLineTo())) {
+                error << "net rendering changed XY point order or geometry\n";
+                return false;
+            }
+            const auto node = std::find_if(nodes.cbegin(), nodes.cend(), [&](const auto* candidate) {
+                return candidate->pos() == QPointF(points[index].x, -points[index].y);
+            });
+            if (node == nodes.cend() || (*node)->brush().color() != view.backgroundColor()
+                || (*node)->zValue() <= line->zValue()) {
+                error << "net vertices must have hollow markers above the line at the original coordinates\n";
+                return false;
+            }
+            const auto originalTransform = view.transform();
+            for (double zoom : {0.25, 4.0}) {
+                view.setTransform(originalTransform);
+                view.scale(zoom, zoom);
+                const QRectF screenRect = (*node)->deviceTransform(view.viewportTransform()).mapRect((*node)->rect());
+                if (std::abs(screenRect.width() - 12.0) > 1e-6 || std::abs(screenRect.height() - 12.0) > 1e-6) {
+                    error << "net vertex markers changed screen size with zoom\n";
+                    return false;
+                }
+            }
+            view.setTransform(originalTransform);
+        }
+        const auto previewPrefix = qEnvironmentVariable("AUTOVIZ_NET_RENDER_PREVIEW");
+        if (!previewPrefix.isEmpty()) {
+            QApplication::processEvents();
+            if (!view.grab().save(previewPrefix + QString::number(previewIndex++) + QStringLiteral(".png"))) {
+                error << "could not save net rendering preview\n";
+                return false;
+            }
+        }
+        // Only the new field carries open-line semantics. Legacy field 6
+        // must not silently become a closed or reinterpreted net outline.
+        net->clear_boundary_polyline();
+        for (const auto& point : autoviz::model::Polyline2D{{1, 2}, {3, 2}, {1, 4}}) {
+            auto* legacyPoint = net->mutable_boundary()->add_point();
+            legacyPoint->set_x_m(point.x);
+            legacyPoint->set_y_m(point.y);
+        }
+        const auto legacy = autoviz::network::ProtocolModelConverter::toModelSnapshot(wire);
+        if (legacy.obstacles.size() != 1
+            || legacy.obstacles.front().shape != autoviz::model::ObstacleShapeType::Circle) {
+            error << "legacy polygon field did not fall back to the conservative circle\n";
+            return false;
+        }
+    }
+    // Full snapshot replacement must remove the previous polyline.
+    scene.updateScene(autoviz::network::ProtocolModelConverter::toModelSnapshot({}));
+    for (auto* item : view.scene()->items()) {
+        if (qgraphicsitem_cast<QGraphicsPathItem*>(item)
+            || item->flags().testFlag(QGraphicsItem::ItemIgnoresTransformations)) {
+            error << "missing final_targets retained stale net geometry\n";
+            return false;
+        }
+    }
+    return true;
+}
 
 autoviz::model::TopicStatus topicStatus(autoviz::model::VisualizationChannel channel,
                                         quint64 sequence,
@@ -202,12 +322,29 @@ bool runControlWidgetChecks(QApplication& app, QTextStream& error)
     for (const QString& group : {QStringLiteral("基础任务"), QStringLiteral("爬行遥控"),
                                  QStringLiteral("航行遥控"), QStringLiteral("推进器调试"),
                                  QStringLiteral("配电通路"), QStringLiteral("测距运动请求"),
-                                 QStringLiteral("观察目标请求"), QStringLiteral("最终融合目标"),
+                                 QStringLiteral("观察目标请求"), QStringLiteral("观察执行反馈"),
+                                 QStringLiteral("最终融合目标"),
                                  QStringLiteral("航向驱动器")}) {
         if (!hasDetailGroup(group)) {
             error << "missing detail group: " << group << '\n';
             return false;
         }
+    }
+    detailTabs->setCurrentIndex(expectedDetailTabs.indexOf(QStringLiteral("感知信息")));
+    app.processEvents();
+    const auto detailGroup = [&panel](const QString& title) -> QGroupBox* {
+        const auto groups = panel.findChildren<QGroupBox*>();
+        const auto group = std::find_if(groups.cbegin(), groups.cend(), [&title](const auto* candidate) {
+            return candidate->title() == title;
+        });
+        return group == groups.cend() ? nullptr : *group;
+    };
+    auto* responseGroup = detailGroup(QStringLiteral("观察执行反馈"));
+    auto* finalTargetGroup = detailGroup(QStringLiteral("最终融合目标"));
+    if (responseGroup == nullptr || finalTargetGroup == nullptr
+        || responseGroup->geometry().intersects(finalTargetGroup->geometry())) {
+        error << "perception response and final-target groups overlap\n";
+        return false;
     }
     auto* taskParamsScrollArea = panel.findChild<QScrollArea*>(QStringLiteral("taskParamsScrollArea"));
     if (taskParamsScrollArea == nullptr) {
@@ -579,13 +716,13 @@ int main(int argc, char** argv)
     }
     QApplication app(argc, argv);
     QTextStream error(stderr);
-    if (!runInputOwnershipChecks(error) || !runControlWidgetChecks(app, error)) {
+    if (!runNetRenderingChecks(error) || !runInputOwnershipChecks(error) || !runControlWidgetChecks(app, error)) {
         return 1;
     }
     if (app.arguments().size() > 1
         && !runRealBagWidgetChecks(app, app.arguments().at(1), error)) {
         return 1;
     }
-    QTextStream(stdout) << "control source split, current-snapshot status, bag UI, and input ownership tests: OK\n";
+    QTextStream(stdout) << "open-net rendering, snapshot clearing, control source split, current-snapshot status, bag UI, and input ownership tests: OK\n";
     return 0;
 }

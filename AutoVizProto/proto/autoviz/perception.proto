@@ -57,11 +57,18 @@ message FinalTarget {
   optional uint32 final_class = 3;
   optional Point2D reference_point = 4;
   optional double radius_m = 5;
-  optional Polygon2D boundary = 6;
+  // Legacy closed polygon; retained for wire compatibility, not emitted by
+  // current adapters. Do not reinterpret this field as an open polyline.
+  optional Polygon2D boundary = 6 [deprecated = true];
   // false means a CLASS_NET boundary was supplied but could not be safely
   // rendered; clients must render the conservative circle instead.
   optional bool boundary_valid = 7 [default = true];
   optional string boundary_note = 8;
+  // CLASS_NET only: 2..128 finite XY points in extension order. Adjacent
+  // duplicate points are removed; at least two points must remain. No area
+  // requirement and no implicit last-to-first segment. Missing means no
+  // usable open boundary: render the reference-point/radius circle.
+  optional Polyline2D boundary_polyline = 9;
 }
 
 // Current fusion result set from robot_ws /targets/final_objects. This is
@@ -114,12 +121,31 @@ message InspectionGoal {
   optional Point3D target_position = 5;
   optional Point3D observation_position = 6;
   optional double target_heading_rad = 7;
-  optional bool hold_on_arrival = 8;
-  optional Mode mode = 9;
-  optional double speed_limit_mps = 10;
+  optional Mode mode = 8;
+}
+
+message InspectionResponse {
+  enum State {
+    STATE_UNKNOWN = 0;
+    STATE_ACCEPTED = 1;
+    STATE_MOVING = 2;
+    STATE_ARRIVED = 3;
+    STATE_FAILED = 4;
+    STATE_CANCELLED = 5;
+  }
+  optional Header header = 1;
+  optional uint32 task_id = 2;
+  optional uint32 goal_id = 3;
+  optional uint32 target_id = 4;
+  optional State state = 5;
+  optional InspectionGoal.Mode mode = 6;
+  optional double distance_to_goal_m = 7;
+  optional string message = 8;
 }
 
 message PerceptionState {
   optional RangeMotionDirective range_motion_directive = 1;
   optional InspectionGoal inspection_goal = 2;
+  reserved 3;
+  optional InspectionResponse inspection_response = 4;
 }

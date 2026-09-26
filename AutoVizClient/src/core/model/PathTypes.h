@@ -53,6 +53,8 @@ struct ReferencePoint {
 struct Trajectory {
     Header header;
     QVector<TrajectoryPoint> points;
+    QString goalId;
+    bool isReverse = false;
 };
 
 struct ReferenceLine {

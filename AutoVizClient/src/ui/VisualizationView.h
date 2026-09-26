@@ -51,6 +51,7 @@ public:
     void enableAutoFit(bool enabled);
     bool autoFitEnabled() const;
     void setBackgroundColor(const QColor& color);
+    QColor backgroundColor() const;
     void setGridVisible(bool visible);
     void applyTheme(const autoviz::ui::theme::ThemePalette& palette);
     void setOverlayMessage(const QString& text);

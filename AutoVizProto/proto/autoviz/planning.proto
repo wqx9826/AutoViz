@@ -45,6 +45,7 @@ message Trajectory {
   repeated TrajectoryPoint point = 5;
   optional double total_length_m = 6;
   optional double total_time_s = 7;
+  optional bool is_reverse = 8;
 }
 
 message ReferenceLine {

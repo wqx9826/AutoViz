@@ -1,6 +1,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QFile>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -244,24 +245,74 @@ bool runFinalTargetCdrChecks(QTextStream& error)
         return false;
     }
 
-    QByteArray netPayload(4, '\0');
-    netPayload[1] = char(1);
-    appendCdrHeader(&netPayload, "odom");
-    appendCdrUint32(&netPayload, 7);
-    appendCdrUint16(&netPayload, 1);
-    appendCdrUint32(&netPayload, 1);
-    appendTarget(&netPayload, 43, 1.0, 2.0, 2.0, 2,
-                 {{0.0, 0.0}, {2.0, 0.0}, {1.0, 1.0}});
-    ::autoviz::VisualizationSnapshot netSnapshot;
-    if (!autoviz::playback::RobotWsCdrDecoder::decode(
-            "/targets/final_objects", "custom_msgs/msg/FinalTargetArray", netPayload, 1,
-            &netSnapshot, &detail)
-        || netSnapshot.final_targets().target_size() != 1
-        || netSnapshot.final_targets().target(0).boundary().point_size() != 3
-        || autoviz::network::ProtocolModelConverter::toModelSnapshot(netSnapshot).obstacles.front().shape
-               != autoviz::model::ObstacleShapeType::Polygon) {
-        error << "FinalTarget net-boundary semantics self-test failed: " << detail << '\n';
+    ::autoviz::VisualizationSnapshot miniObstacleSnapshot;
+    if (!decode(4.0, 0.5, 4, &miniObstacleSnapshot, &detail)) {
+        error << "FinalTarget mini-obstacle CDR decode failed: " << detail << '\n';
         return false;
+    }
+    const auto miniObstacleModel =
+        autoviz::network::ProtocolModelConverter::toModelSnapshot(miniObstacleSnapshot);
+    if (miniObstacleSnapshot.final_targets().target_size() != 1
+        || miniObstacleSnapshot.final_targets().target(0).final_class() != 4U
+        || miniObstacleModel.obstacles.size() != 1
+        || miniObstacleModel.obstacles.front().classLabel != QStringLiteral("小型障碍物")
+        || miniObstacleModel.obstacles.front().shape != autoviz::model::ObstacleShapeType::Circle) {
+        error << "FinalTarget mini-obstacle semantics self-test failed\n";
+        return false;
+    }
+
+    struct NetCase { QVector<QPair<double, double>> points; int count; bool valid; };
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    const QVector<NetCase> cases = {
+        {{{114, -10}, {114, 10}}, 2, true},
+        {{{114, -10}, {114, 0}, {114, 10}}, 3, true},
+        {{{110, -10}, {114, 0}, {118, -10}}, 3, true},
+        {{{114, -10}, {114, -10}, {114, 10}}, 2, true},
+        {{}, 0, true},
+        {{{114, 0}}, 0, false},
+        {{{114, 0}, {114, 0}}, 0, false},
+        {{{114, -10}, {nan, 10}}, 0, false},
+        {{{114, -10}, {114, inf}}, 0, false},
+    };
+    for (int index = 0; index < cases.size(); ++index) {
+        const auto& test = cases.at(index);
+        QByteArray netPayload(4, '\0');
+        netPayload[1] = char(1);
+        appendCdrHeader(&netPayload, "odom");
+        appendCdrUint32(&netPayload, 7);
+        appendCdrUint16(&netPayload, 1);
+        appendCdrUint32(&netPayload, 1);
+        appendTarget(&netPayload, 43, 114, 0, 10, 2, test.points);
+        ::autoviz::VisualizationSnapshot netSnapshot;
+        if (!autoviz::playback::RobotWsCdrDecoder::decode(
+                "/targets/final_objects", "custom_msgs/msg/FinalTargetArray", netPayload, 1,
+                &netSnapshot, &detail) || netSnapshot.final_targets().target_size() != 1) {
+            error << "Net CDR decode failed: " << index << ": " << detail << '\n';
+            return false;
+        }
+        const auto& target = netSnapshot.final_targets().target(0);
+        const auto netModel = autoviz::network::ProtocolModelConverter::toModelSnapshot(netSnapshot);
+        if (target.boundary_valid() != test.valid
+            || target.boundary_polyline().point_size() != test.count
+            || netModel.obstacles.size() != 1
+            || netModel.obstacles.front().polyline.size() != test.count
+            || netModel.obstacles.front().shape != (test.count > 0
+                    ? autoviz::model::ObstacleShapeType::Polyline : autoviz::model::ObstacleShapeType::Circle)) {
+            error << "Net open-polyline semantics failed: " << index << '\n';
+            return false;
+        }
+        const auto fixtureDirectory = qEnvironmentVariable("AUTOVIZ_NET_FIXTURES");
+        if (!fixtureDirectory.isEmpty()) {
+            QFile fixture(fixtureDirectory + QStringLiteral("/net-%1.pb").arg(index));
+            auto actual = target;
+            actual.clear_header();
+            actual.set_boundary_valid(actual.boundary_valid());
+            if (!fixture.open(QIODevice::ReadOnly) || fixture.readAll().toStdString() != actual.SerializeAsString()) {
+                error << "Server/CDR net field equivalence failed: " << index << '\n';
+                return false;
+            }
+        }
     }
 
     if (!decode(std::numeric_limits<double>::quiet_NaN(), 3.0, 1, &snapshot, &detail)
@@ -396,9 +447,7 @@ bool runPerceptionCdrChecks(QTextStream& error)
     appendCdrCustomPoint(&inspectionPayload, 1.0, 2.0, -3.0);
     appendCdrCustomPoint(&inspectionPayload, 4.0, 5.0, -1.0);
     appendCdrFloat64(&inspectionPayload, 1.25);
-    appendCdrByte(&inspectionPayload, 1);
     appendCdrByte(&inspectionPayload, 1);  // MODE_OBSERVE
-    appendCdrFloat32(&inspectionPayload, 0.4F);
     if (!autoviz::playback::RobotWsCdrDecoder::decode(
             "/detection/inspection_request_goal", "custom_msgs/msg/InspectionRequestGoal",
             inspectionPayload, 101, &snapshot, &detail)) {
@@ -413,10 +462,7 @@ bool runPerceptionCdrChecks(QTextStream& error)
                > 1.0e-12
         || std::abs(snapshot.perception_state().inspection_goal().observation_position().z_m() + 1.0)
                > 1.0e-12
-        || !model.inspectionGoalRuntimeStatus.valid
-        || !model.inspectionGoalRuntimeStatus.hasHoldOnArrival
-        || !model.inspectionGoalRuntimeStatus.holdOnArrival
-        || std::abs(model.inspectionGoalRuntimeStatus.speedLimitMps - 0.4) > 1.0e-6) {
+        || !model.inspectionGoalRuntimeStatus.valid) {
         error << "InspectionRequestGoal CDR conversion did not preserve Point/float fields\n";
         return false;
     }
@@ -430,15 +476,32 @@ bool runPerceptionCdrChecks(QTextStream& error)
     appendCdrCustomPoint(&nonFiniteInspectionPayload, 1.0, 2.0, -3.0);
     appendCdrCustomPoint(&nonFiniteInspectionPayload, 4.0, 5.0, -1.0);
     appendCdrFloat64(&nonFiniteInspectionPayload, std::numeric_limits<double>::quiet_NaN());
-    appendCdrByte(&nonFiniteInspectionPayload, 1);
     appendCdrByte(&nonFiniteInspectionPayload, 1);  // MODE_OBSERVE
-    appendCdrFloat32(&nonFiniteInspectionPayload, std::numeric_limits<float>::infinity());
     if (!autoviz::playback::RobotWsCdrDecoder::decode(
             "/detection/inspection_request_goal", "custom_msgs/msg/InspectionRequestGoal",
             nonFiniteInspectionPayload, 101, &snapshot, &detail)
-        || !std::isnan(snapshot.perception_state().inspection_goal().target_heading_rad())
-        || !std::isinf(snapshot.perception_state().inspection_goal().speed_limit_mps())) {
+        || !std::isnan(snapshot.perception_state().inspection_goal().target_heading_rad())) {
         error << "InspectionRequestGoal CDR decode rejected Server-preserved non-finite fields\n";
+        return false;
+    }
+
+    QByteArray responsePayload(4, '\0');
+    responsePayload[1] = char(1);  // CDR_LE
+    appendCdrHeader(&responsePayload, "odom", 14, 750);
+    appendCdrUint32(&responsePayload, 9);
+    appendCdrUint32(&responsePayload, 23);
+    appendCdrUint16(&responsePayload, 42);
+    appendCdrByte(&responsePayload, 2);  // current ROS STATE_ARRIVED
+    appendCdrByte(&responsePayload, 1);  // MODE_OBSERVE
+    if (!autoviz::playback::RobotWsCdrDecoder::decode(
+            "/navigation/inspection_response", "custom_msgs/msg/InspectionResponse",
+            responsePayload, 102, &snapshot, &detail)
+        || !snapshot.perception_state().has_inspection_response()
+        || snapshot.perception_state().inspection_response().state()
+               != ::autoviz::InspectionResponse::STATE_ARRIVED
+        || snapshot.perception_state().inspection_response().has_distance_to_goal_m()
+        || snapshot.perception_state().inspection_response().has_message()) {
+        error << "InspectionResponse current CDR layout/state mapping failed: " << detail << '\n';
         return false;
     }
 
@@ -1050,8 +1113,9 @@ int main(int argc, char** argv)
     out << "CDR, FinalTarget, legacy ObstacleSet and perception semantics, command-summary source selection, legacy chassis pass-through, ChassisCommand layout, action classification, center-turn, vertical-control, action-diagnostic, shared Server/bag fields, and goal-UUID normalization self-tests: OK\n";
 
     const QStringList arguments = app.arguments().mid(1);
+    if (arguments == QStringList{QStringLiteral("--self-test")}) return 0;
     if (arguments.isEmpty()) {
-        error << "usage: AutoVizClientPlaybackTests BAG_DIR...\n";
+        error << "usage: AutoVizClientPlaybackTests --self-test | BAG_DIR...\n";
         return 2;
     }
 

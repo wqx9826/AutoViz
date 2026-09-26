@@ -14,6 +14,7 @@
 #include <custom_msgs/msg/location.hpp>
 #include <custom_msgs/msg/range_motion_request.hpp>
 #include <custom_msgs/msg/inspection_request_goal.hpp>
+#include <custom_msgs/msg/inspection_response.hpp>
 #include <custom_msgs/msg/system_run_states.hpp>
 #include <custom_msgs/msg/task_params.hpp>
 #include <custom_msgs/msg/trajectory_msg.hpp>
@@ -42,6 +43,7 @@ private:
         std::string obstacles;
         std::string rangeMotionDirective;
         std::string inspectionGoal;
+        std::string inspectionResponse;
         std::string controlCommand;
         std::string chassisState;
         std::string actionState;
@@ -62,6 +64,7 @@ private:
     void onObstacles(custom_msgs::msg::FinalTargetArray::ConstSharedPtr message);
     void onRangeMotionDirective(custom_msgs::msg::RangeMotionRequest::ConstSharedPtr message);
     void onInspectionGoal(custom_msgs::msg::InspectionRequestGoal::ConstSharedPtr message);
+    void onInspectionResponse(custom_msgs::msg::InspectionResponse::ConstSharedPtr message);
     void onControl(custom_msgs::msg::ChassisCommand::ConstSharedPtr message);
     void onChassis(custom_msgs::msg::ChassisStates::ConstSharedPtr message);
     void onAction(custom_msgs::msg::SystemRunStates::ConstSharedPtr message);
@@ -99,6 +102,7 @@ private:
     rclcpp::Subscription<custom_msgs::msg::FinalTargetArray>::SharedPtr m_obstacleSubscription;
     rclcpp::Subscription<custom_msgs::msg::RangeMotionRequest>::SharedPtr m_rangeMotionSubscription;
     rclcpp::Subscription<custom_msgs::msg::InspectionRequestGoal>::SharedPtr m_inspectionGoalSubscription;
+    rclcpp::Subscription<custom_msgs::msg::InspectionResponse>::SharedPtr m_inspectionResponseSubscription;
     rclcpp::Subscription<custom_msgs::msg::ChassisCommand>::SharedPtr m_controlSubscription;
     rclcpp::Subscription<custom_msgs::msg::ChassisStates>::SharedPtr m_chassisSubscription;
     rclcpp::Subscription<custom_msgs::msg::SystemRunStates>::SharedPtr m_actionSubscription;

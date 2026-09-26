@@ -77,6 +77,11 @@ Client 的模型或 UI 展示，Server 连接与本地 bag 回放都必须能展
 使用 bag 虚拟时钟计算新鲜度；暂停不会让通道按墙钟超时，seek 会重建各通道最近状态并
 清空旧历史。
 
+预检和播放都隔离无法解码的 `/local_path` CDR 帧：仅跳过坏帧、保留上一条有效路径，且不增加该
+通道的消息计数或更新时间；seek 时也只从有效帧重建路径。bag 窗口显示一次首个错误警告，其他
+通道继续回放。此兼容处理针对历史 bag 中长度不一致或缺失轨迹数组尾部的路径记录，不放宽其他
+topic 的 CDR 校验。
+
 互斥由 `DataManager` 的显式活动来源保证，不依赖网络断开是否及时完成。选择 bag 时
 `MainWindow` 先激活 `Ros2Bag` 再请求断开 Server，远程 snapshot、disconnect reset 和自动重连
 回调随后即使到达也会被拒绝；切回 Server 时先停止本地 session，再激活 `Remote`。状态栏所示
@@ -131,3 +136,10 @@ Client 的 5 秒 watchdog 只处理连接整体失活。
 `main` 是当前 C/S v2 开发主线；此前现场稳定的 ROS2/Qt 单体版保留在
 `legacy/ros2-qt-monolith` 分支。robot_ws、Tcptest 和 rosbag 都是只读参考，不由本工程
 构建或 launch 修改。
+
+渔网两条输入链路统一输出 `FinalTarget.boundary_polyline=9`，转换为内部
+`ObstacleShapeType::Polyline` / `Polyline2D`，SceneManager 以无填充的开放路径绘制，
+感知详情页显示“渔网折线”及去重后的点数。旧多边形字段不重解释、不闭合渔网。
+主视图折线采用 3 px 圆头连接线和每个实际输入点上的 12 px 空心圆节点；节点使用
+ItemIgnoresTransformations 保持屏幕尺寸，背景色遮住穿过圆心的连接线，节点不参与
+物理边界计算，也不人为生成折角。远程和 bag 共用该渲染分支。

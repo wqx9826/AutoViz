@@ -182,6 +182,13 @@ offscreen 验收证明真实 Client 的构建、启动、握手、快照转换�
 
 ## Client 原生 bag 回放
 
+针对 2026-09-21 两个现场 bag 的回放失败，诊断发现全量预检会被损坏的 `/local_path` CDR 帧中断：
+一帧把 UUID 剩余字符错当作 bool（非法 bool 52），另一帧在轨迹数组长度处提前结束（偏移 61 截断）。
+本地回放现在对无法解码的 `/local_path` 与既有的旧 FinalTarget 帧采取隔离策略：保留上一有效快照，
+不推进坏帧计数/新鲜度；seek 时仅从有效帧重建，并在 bag 信息中报告一次警告。其他 topic 仍严格
+校验，错误不会被宽泛吞掉。Client `AutoViz` 目标重新编译通过；这两个现场 bag 的修复后完整回放
+尚未复核。
+
 新增 ROS-free CDR/SQLite 回放后，`AutoVizClientPlaybackTests` 完整扫描
 `/home/wqx/LZBK/data/rosbag` 的 19 个 bag，共成功解码 3,762,626 条受支持消息，覆盖七个
 常驻通道；现有 bag 未包含障碍物通道。测试同时覆盖大/小端
@@ -270,7 +277,8 @@ Client 日志确认“已连接 127.0.0.1:39090（robot_ws ROS2 adapter）”。
   字段，新增 optional `VisualizationSnapshot.final_targets=23`。无需因 FinalTarget 变化升级 protocol
   major，其他旧 v2 数据继续可接收。
 - `FinalTargetSet` 表达当前 `/targets/final_objects`：array 的 `task_id`、`mine_number` 与每个目标的
-  header、ID、分类、reference XY、radius 和仅渔网适用的 boundary。`reference_point` 明确不是几何中心。
+  header、ID、0..4 分类、reference XY、radius 和仅渔网适用的 boundary。分类 4
+  `CLASS_MINI_OBSTACLE` 显示为“小型障碍物”；`reference_point` 明确不是几何中心。
 - Protocol GTest：`autoviz_proto_tests` **9/9 通过**，覆盖 FinalTargetSet frame round-trip 与 2.7 版本常量。
 - Server 已 source 当前 robot_ws `custom_msgs` 并重建。`robot_ws_converter_test` **15 项通过**，覆盖
   task_id/mine_number、圆形目标、合法渔网边界、非法边界回退圆、非法半径和非 odom frame 整帧拒绝；
@@ -308,3 +316,45 @@ Client 日志确认“已连接 127.0.0.1:39090（robot_ws ROS2 adapter）”。
 后续恢复合法帧的 bag。实时链路 `robot_ws -> AutoVizServer -> TCP -> UI` 与回放链路
 `bag CDR -> RobotWsCdrDecoder -> UI` 必须比较 task_id、mine_number、ID、分类、reference XY、radius、
 边界顶点、回退/拒绝结论；允许不同的仅是接收时间或 bag 记录时间。
+
+## 2026-09-20 渔网开放折线（Protocol 2.9）
+
+- 根因：robot_ws 的渔网 boundary 是相邻点连接的开放折线，旧 AutoViz 却按至少三点、
+  非零面积的闭合多边形校验，导致 `(114,-10) -> (114,10)` 被回退为半径 10 m 的圆。
+- 新增 `Polyline2D` / `FinalTarget.boundary_polyline=9`，不复用旧 polygon field 6；
+  major 保持 2，minor 升为 9。Server/CDR 去掉相邻重复点后至少两点，允许共线；
+  Client 转为 Polyline 并仅连相邻点，无闭合边、无填充。详情显示“渔网折线”和实际点数。
+- Linux Proto bootstrap、Client build、Server colcon build 均通过。Protocol GTest 9 项、
+  Server converter/store 23 项、TCP 8 项通过；TCP 因沙箱禁止监听本机端口，在授权后于
+  沙箱外通过。覆盖拆包/粘包、超长帧、握手、全量快照、重连、session 更换及字段缺失。
+- Server 与 ROS-free CDR 使用同样 9 组输入（两点、三点共线、弯折、相邻重复、空、
+  单点、全部重合、NaN、Inf）。Server 测试导出真实 protobuf 结果，CDR 测试去除 header
+  并显式归一化 boundary_valid 默认值后逐字节比较，结果一致。
+- Client playback 自检、Qt offscreen UI 测试通过；直接检查 QGraphicsPath 的点序/坐标、
+  无填充、无隐含闭合线、快照缺失清空，以及旧 polygon 字段回退保守圆。两点及弯折线
+  截图已读图复核。测试入口新增 `--self-test`，无需真实 bag 即可运行合成 CDR 验证。
+- 开启原本关闭的 Proto 测试后发现旧测试仍引用工作区现有改动已删除的 InspectionGoal
+  字段；仅同步测试到当前 schema，使协议测试可构建，不改该业务实现。
+- 本轮没有连接现场正在运行的 ROS 发布者。部署时需同时重启新版 Server/Client；旧端
+  不理解 field 9 时仍显示保守圆。真实现场数据持续运行验收仍需在新版进程中完成。
+
+复现两条输入链路等价验证（先完成三工程构建）：
+
+```bash
+mkdir -p /tmp/autoviz-net-fixtures
+source /opt/ros/humble/setup.bash
+source /home/wqx/LZBK/robot_ws/install/setup.bash
+AUTOVIZ_NET_FIXTURES=/tmp/autoviz-net-fixtures AutoVizServer/build/autoviz_server/robot_ws_converter_test
+AUTOVIZ_NET_FIXTURES=/tmp/autoviz-net-fixtures AutoVizClient/build/AutoVizClientPlaybackTests --self-test
+QT_QPA_PLATFORM=offscreen AutoVizClient/build/AutoVizControlStatusUiTests
+```
+
+### 2026-09-20 渔网节点辨识
+
+- 渔网连接线加粗为 3 px、圆头/圆角；每个实际点显示 12 px 空心圆节点，背景色遮住
+  圆心处的连接线。节点只是输入点标记，不表达半径，不增加虚构点或折角。
+- Client 构建及现有 Qt offscreen UI 测试通过；覆盖两点、三点共线、三点折线和四点
+  折线，确认节点逐一位于实际 XY、节点覆盖线条、0.25×/4× 缩放时圆尺寸不变，
+  新快照缺失时连接线和节点一起清除。浅色主题下两点/四点截图已读图核对。
+- 这是共用 SceneManager 的显示调整，远程与 bag 使用同一效果；协议和输入转换沿用
+  上一轮已验证的 Protocol 2.9。重新启动本次构建的 Client 即可使用新样式。

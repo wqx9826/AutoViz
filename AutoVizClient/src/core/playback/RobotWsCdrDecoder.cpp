@@ -413,11 +413,11 @@ bool decodeRangeMotion(CdrReader& r, quint64 ts, wire::VisualizationSnapshot* s,
 bool decodeInspectionGoal(CdrReader& r, quint64 ts, wire::VisualizationSnapshot* s, QString* e)
 {
     qint32 sec; quint32 ns, taskId, goalId; quint16 targetId; QString frame;
-    double target[8], observation[8], heading; bool hold; quint8 mode; float speedLimit;
+    double target[8], observation[8], heading; quint8 mode;
     if (!readHeader(r, sec, ns, frame, e) || !r.u32(taskId, e) || !r.u32(goalId, e)
         || !r.u16(targetId, e) || !readCustomPoint(r, target, e)
         || !readCustomPoint(r, observation, e) || !r.f64Raw(heading, e)
-        || !r.boolean(hold, e) || !r.u8(mode, e) || !r.f32Raw(speedLimit, e)) {
+        || !r.u8(mode, e)) {
         return false;
     }
     auto* result = s->mutable_perception_state()->mutable_inspection_goal();
@@ -433,14 +433,63 @@ bool decodeInspectionGoal(CdrReader& r, quint64 ts, wire::VisualizationSnapshot*
     result->mutable_observation_position()->set_y_m(observation[5]);
     result->mutable_observation_position()->set_z_m(observation[6]);
     result->set_target_heading_rad(heading);
-    result->set_hold_on_arrival(hold);
     result->set_mode(static_cast<wire::InspectionGoal::Mode>(mode));
-    result->set_speed_limit_mps(speedLimit);
+    return true;
+}
+
+bool decodeInspectionResponse(CdrReader& r, quint64 ts, wire::VisualizationSnapshot* s, QString* e)
+{
+    qint32 sec; quint32 ns, task, goal; quint16 target; quint8 state, mode; QString frame;
+    if (!readHeader(r, sec, ns, frame, e) || !r.u32(task, e) || !r.u32(goal, e)
+        || !r.u16(target, e) || !r.u8(state, e) || !r.u8(mode, e)) return false;
+    auto* v = s->mutable_perception_state()->mutable_inspection_response();
+    fillHeader(v->mutable_header(), headerNs(sec, ns, ts), ts,
+               "robot_ws.inspection_response", frame);
+    v->set_task_id(task); v->set_goal_id(goal); v->set_target_id(target);
+    switch (state) {
+    case 1: v->set_state(wire::InspectionResponse::STATE_MOVING); break;
+    case 2: v->set_state(wire::InspectionResponse::STATE_ARRIVED); break;
+    case 3: v->set_state(wire::InspectionResponse::STATE_FAILED); break;
+    default: v->set_state(wire::InspectionResponse::STATE_UNKNOWN); break;
+    }
+    v->set_mode(static_cast<wire::InspectionGoal::Mode>(mode));
     return true;
 }
 
 bool decodeLocalPath(CdrReader&r,quint64 ts,wire::VisualizationSnapshot*s,QString*e)
 {
+    // Current custom_msgs TrajectoryMsg layout: header, goal_uuid, is_reverse,
+    // then points containing dt/x/y/theta/kappa/dkappa/v/a/jerk/s.
+    {
+        qint32 sec; quint32 ns, count; QString frame, goal; bool reverse;
+        if (!readHeader(r, sec, ns, frame, e) || !r.string(goal, e) || !r.boolean(reverse, e)
+            || !r.sequenceSize(count, e)) return false;
+        const quint64 source = headerNs(sec, ns, ts);
+        auto* t = s->mutable_local_trajectory();
+        fillHeader(t->mutable_header(), source, ts, "robot_ws.local_path", frame);
+        t->set_kind(wire::Trajectory::KIND_LOCAL); t->set_goal_id(goal.toStdString()); t->set_is_reverse(reverse);
+        double previousTime = -1.0; double previousS = -1.0;
+        for (quint32 i = 0; i < count; ++i) {
+            qint32 dsec; quint32 dnsec; double x,y,theta,kappa,dkappa,v,a,jerk,arc;
+            if (!r.i32(dsec,e) || !r.u32(dnsec,e) || !r.f64(x,e) || !r.f64(y,e)
+                || !r.f64(theta,e) || !r.f64(kappa,e) || !r.f64(dkappa,e)
+                || !r.f64(v,e) || !r.f64(a,e) || !r.f64(jerk,e) || !r.f64(arc,e)) return false;
+            const double relative = static_cast<double>(dsec) + static_cast<double>(dnsec) * 1e-9;
+            if (relative < 0.0 || (previousTime >= 0.0 && relative <= previousTime)
+                || arc < 0.0 || (previousS >= 0.0 && arc < previousS)) {
+                if (e) *e = QStringLiteral("TrajectoryMsg dt/s 非单调"); return false;
+            }
+            auto* p = t->add_point(); auto* path = p->mutable_path_point();
+            path->mutable_position()->set_x_m(x); path->mutable_position()->set_y_m(y);
+            path->set_heading_rad(theta); path->set_curvature_per_m(kappa);
+            path->set_curvature_derivative_per_m2(dkappa); path->set_accumulated_s_m(arc);
+            p->set_speed_mps(v); p->set_acceleration_mps2(a); p->set_jerk_mps3(jerk);
+            p->set_relative_time_s(relative); p->set_absolute_time_s(source * 1e-9 + relative);
+            previousTime = relative; previousS = arc;
+        }
+        t->set_total_length_m(count ? previousS : 0.0); if (count) t->set_total_time_s(previousTime);
+        return true;
+    }
     qint32 sec;quint32 ns,count,dns;QString frame,goal;if(!readHeader(r,sec,ns,frame,e)||!r.string(goal,e)||!r.sequenceSize(count,e))return false;const quint64 source=headerNs(sec,ns,ts);auto*t=s->mutable_local_trajectory();fillHeader(t->mutable_header(),source,ts,"robot_ws.local_path",frame);t->set_kind(wire::Trajectory::KIND_LOCAL);t->set_goal_id(goal.toStdString());
     for(quint32 i=0;i<count;++i){double px,py,pz,qx,qy,qz,qw,vlx,vly,vlz,vax,vay,vaz,alx,aly,alz,aax,aay,aaz; qint32 ds;if(!readPose(r,px,py,pz,qx,qy,qz,qw,e)||!readTwist(r,vlx,vly,vlz,vax,vay,vaz,e)||!readTwist(r,alx,aly,alz,aax,aay,aaz,e)||!r.i32(ds,e)||!r.u32(dns,e))return false;auto*p=t->add_point();auto*pp=p->mutable_path_point();pp->mutable_position()->set_x_m(px);pp->mutable_position()->set_y_m(py);pp->mutable_position()->set_z_m(pz);pp->set_heading_rad(yaw(qx,qy,qz,qw));auto*pose=p->mutable_pose();pose->mutable_position()->set_x_m(px);pose->mutable_position()->set_y_m(py);pose->mutable_position()->set_z_m(pz);pose->set_quaternion_x(qx);pose->set_quaternion_y(qy);pose->set_quaternion_z(qz);pose->set_quaternion_w(qw);auto*velocity=p->mutable_velocity_3d();velocity->mutable_linear()->set_x(vlx);velocity->mutable_linear()->set_y(vly);velocity->mutable_linear()->set_z(vlz);velocity->mutable_angular()->set_x(vax);velocity->mutable_angular()->set_y(vay);velocity->mutable_angular()->set_z(vaz);auto*acceleration=p->mutable_acceleration_3d();acceleration->mutable_linear()->set_x(alx);acceleration->mutable_linear()->set_y(aly);acceleration->mutable_linear()->set_z(alz);acceleration->mutable_angular()->set_x(aax);acceleration->mutable_angular()->set_y(aay);acceleration->mutable_angular()->set_z(aaz);p->set_speed_mps(vlx);p->set_acceleration_mps2(alx);const double rel=ds+dns*1e-9;p->set_relative_time_s(rel);p->set_absolute_time_s(source*1e-9+rel);}
     t->set_total_length_m(trajectoryLength(*t));if(t->point_size())t->set_total_time_s(t->point(t->point_size()-1).relative_time_s());return true;
@@ -472,14 +521,21 @@ bool decodeFinalTargets(CdrReader&r,quint64 ts,wire::VisualizationSnapshot*s,QSt
         if(tframe!=QStringLiteral("odom")){set->clear_target();set->set_rejection_reason("final target set rejected: target frame is not odom (target_id="+std::to_string(id)+")");return true;}
         if(!std::isfinite(point[4])||!std::isfinite(point[5])){set->clear_target();set->set_rejection_reason("final target set rejected: non-finite reference point (target_id="+std::to_string(id)+")");return true;}
         if(!std::isfinite(radius)||radius<=0.0){set->clear_target();set->set_rejection_reason("final target set rejected: invalid radius (target_id="+std::to_string(id)+")");return true;}
-        if(cls>3){set->clear_target();set->set_rejection_reason("final target set rejected: invalid final_class (target_id="+std::to_string(id)+")");return true;}
+        if(cls>4){set->clear_target();set->set_rejection_reason("final target set rejected: invalid final_class (target_id="+std::to_string(id)+")");return true;}
         auto*target=set->add_target();fillHeader(target->mutable_header(),headerNs(tsec,tns,source),ts,"robot_ws.final_target",tframe);target->set_target_id(id);target->set_final_class(cls);target->mutable_reference_point()->set_x_m(point[4]);target->mutable_reference_point()->set_y_m(point[5]);target->set_radius_m(radius);
         if(cls==2&&!boundary.isEmpty()){
-            bool valid=boundary.size()>=3; double twiceArea=0.0;
-            for(int vertex=0;valid&&vertex<boundary.size();++vertex){const auto&current=boundary.at(vertex);const auto&next=boundary.at((vertex+1)%boundary.size());valid=std::isfinite(current.first)&&std::isfinite(current.second);twiceArea+=current.first*next.second-next.first*current.second;}
-            valid=valid&&std::isfinite(twiceArea)&&std::abs(twiceArea)>1.0e-9;
+            bool valid = true;
+            QVector<QPair<double, double>> normalized;
+            for (const auto& vertex : boundary) {
+                if (!std::isfinite(vertex.first) || !std::isfinite(vertex.second)) {
+                    valid = false;
+                    break;
+                }
+                if (normalized.isEmpty() || normalized.back() != vertex) normalized.push_back(vertex);
+            }
+            valid = valid && normalized.size() >= 2;
             target->set_boundary_valid(valid);
-            if(valid){for(const auto&vertex:boundary){auto*point2d=target->mutable_boundary()->add_point();point2d->set_x_m(vertex.first);point2d->set_y_m(vertex.second);}}
+            if(valid){for(const auto&vertex:normalized){auto*point2d=target->mutable_boundary_polyline()->add_point();point2d->set_x_m(vertex.first);point2d->set_y_m(vertex.second);}}
             else target->set_boundary_note("渔网边界无效，已回退保守圆");
         }
     }
@@ -511,10 +567,10 @@ ChassisCommandCdrLayout chassisCommandCdrLayout(const QByteArray& payload)
 
 QString RobotWsCdrDecoder::expectedType(const QString& topic)
 {
-    static const QMap<QString,QString> m={{"/location","custom_msgs/msg/Location"},{"/targets/final_objects","custom_msgs/msg/FinalTargetArray"},{"/detection/range_motion_request","custom_msgs/msg/RangeMotionRequest"},{"/detection/inspection_request_goal","custom_msgs/msg/InspectionRequestGoal"},{"/chassis_command","custom_msgs/msg/ChassisCommand"},{"/chassis_states","custom_msgs/msg/ChassisStates"},{"/system_run_states","custom_msgs/msg/SystemRunStates"},{"/task_params","custom_msgs/msg/TaskParams"},{"/local_path","custom_msgs/msg/TrajectoryMsg"},{"/global_path","nav_msgs/msg/Path"},{"/depth_command_action/_action/status","action_msgs/msg/GoalStatusArray"},{"/move_action/_action/status","action_msgs/msg/GoalStatusArray"},{"/depth_command_action/_action/feedback","custom_msgs/action/DepthCommand_FeedbackMessage"},{"/move_action/_action/feedback","custom_msgs/action/Move_FeedbackMessage"}};return m.value(topic);
+    static const QMap<QString,QString> m={{"/location","custom_msgs/msg/Location"},{"/targets/final_objects","custom_msgs/msg/FinalTargetArray"},{"/detection/range_motion_request","custom_msgs/msg/RangeMotionRequest"},{"/detection/inspection_request_goal","custom_msgs/msg/InspectionRequestGoal"},{"/navigation/inspection_response","custom_msgs/msg/InspectionResponse"},{"/chassis_command","custom_msgs/msg/ChassisCommand"},{"/chassis_states","custom_msgs/msg/ChassisStates"},{"/system_run_states","custom_msgs/msg/SystemRunStates"},{"/task_params","custom_msgs/msg/TaskParams"},{"/local_path","custom_msgs/msg/TrajectoryMsg"},{"/global_path","nav_msgs/msg/Path"},{"/depth_command_action/_action/status","action_msgs/msg/GoalStatusArray"},{"/move_action/_action/status","action_msgs/msg/GoalStatusArray"},{"/depth_command_action/_action/feedback","custom_msgs/action/DepthCommand_FeedbackMessage"},{"/move_action/_action/feedback","custom_msgs/action/Move_FeedbackMessage"}};return m.value(topic);
 }
 bool RobotWsCdrDecoder::isSupported(const QString&t,const QString&type){return !expectedType(t).isEmpty()&&expectedType(t)==type;}
-QStringList RobotWsCdrDecoder::supportedTopics(){return {"/location","/targets/final_objects","/detection/range_motion_request","/detection/inspection_request_goal","/chassis_command","/chassis_states","/system_run_states","/task_params","/local_path","/global_path","/depth_command_action/_action/status","/move_action/_action/status","/depth_command_action/_action/feedback","/move_action/_action/feedback"};}
+QStringList RobotWsCdrDecoder::supportedTopics(){return {"/location","/targets/final_objects","/detection/range_motion_request","/detection/inspection_request_goal","/navigation/inspection_response","/chassis_command","/chassis_states","/system_run_states","/task_params","/local_path","/global_path","/depth_command_action/_action/status","/move_action/_action/status","/depth_command_action/_action/feedback","/move_action/_action/feedback"};}
 wire::DataKind RobotWsCdrDecoder::dataKind(const QString&t){if(t=="/location")return wire::DATA_KIND_VEHICLE_STATE;if(t=="/targets/final_objects")return wire::DATA_KIND_OBSTACLES;if(t=="/detection/range_motion_request")return wire::DATA_KIND_RANGE_MOTION_DIRECTIVE;if(t=="/detection/inspection_request_goal")return wire::DATA_KIND_INSPECTION_GOAL;if(t=="/chassis_command")return wire::DATA_KIND_CONTROL_COMMAND;if(t=="/chassis_states")return wire::DATA_KIND_CHASSIS_STATE;if(t=="/system_run_states"||t.contains("/_action/"))return wire::DATA_KIND_ACTION_STATE;if(t=="/task_params")return wire::DATA_KIND_TASK_STATE;if(t=="/local_path")return wire::DATA_KIND_LOCAL_TRAJECTORY;if(t=="/global_path")return wire::DATA_KIND_GLOBAL_TRAJECTORY;return wire::DATA_KIND_UNKNOWN;}
 
 bool RobotWsCdrDecoder::sameGoalUuid(const QString& a, const QString& b)
@@ -550,6 +606,14 @@ bool RobotWsCdrDecoder::decode(const QString&topic,const QString&type,const QByt
         snapshot->mutable_final_targets()->Swap(decoded.mutable_final_targets());
         return true;
     }
+    if (topic == "/local_path") {
+        // A malformed legacy path must not clear or partially overwrite the
+        // last valid trajectory when the playback source elects to skip it.
+        wire::VisualizationSnapshot decoded;
+        if (!decodeLocalPath(r, ts, &decoded, error) || !r.finished(error)) return false;
+        snapshot->mutable_local_trajectory()->Swap(decoded.mutable_local_trajectory());
+        return true;
+    }
 
     // rosbag 的一条 topic 消息与 Server 发送的同名 snapshot 字段语义相同：它是
     // 当前完整值，不是对上一条消息的增量。尤其 Path、障碍物和底盘状态包含 repeated
@@ -568,7 +632,8 @@ bool RobotWsCdrDecoder::decode(const QString&topic,const QString&type,const QByt
     else if(topic=="/local_path") snapshot->clear_local_trajectory();
     else if(topic=="/global_path") snapshot->clear_global_trajectory();
     bool ok=false;
-    if(topic=="/location")ok=decodeLocation(r,ts,snapshot,error);else if(topic=="/detection/range_motion_request")ok=decodeRangeMotion(r,ts,snapshot,error);else if(topic=="/detection/inspection_request_goal")ok=decodeInspectionGoal(r,ts,snapshot,error);else if(topic=="/chassis_command")ok=decodeCommand(r,ts,snapshot,error,commandLayout);else if(topic=="/chassis_states")ok=decodeChassis(r,ts,snapshot,error,chassisLayout);else if(topic=="/system_run_states")ok=decodeAction(r,ts,snapshot,error,actionDiagnostics);else if(topic=="/task_params")ok=decodeTask(r,ts,snapshot,error);else if(topic=="/local_path")ok=decodeLocalPath(r,ts,snapshot,error);else if(topic=="/global_path")ok=decodeGlobalPath(r,ts,snapshot,error);else if(topic.endsWith("/_action/status"))ok=updateActionStatus(r,ts,snapshot,error,actionDiagnostics);else if(topic.endsWith("/_action/feedback"))ok=updateActionFeedback(r,ts,snapshot,error,actionDiagnostics);
+    if(topic=="/navigation/inspection_response") ok=decodeInspectionResponse(r,ts,snapshot,error);
+    else if(topic=="/location")ok=decodeLocation(r,ts,snapshot,error);else if(topic=="/detection/range_motion_request")ok=decodeRangeMotion(r,ts,snapshot,error);else if(topic=="/detection/inspection_request_goal")ok=decodeInspectionGoal(r,ts,snapshot,error);else if(topic=="/chassis_command")ok=decodeCommand(r,ts,snapshot,error,commandLayout);else if(topic=="/chassis_states")ok=decodeChassis(r,ts,snapshot,error,chassisLayout);else if(topic=="/system_run_states")ok=decodeAction(r,ts,snapshot,error,actionDiagnostics);else if(topic=="/task_params")ok=decodeTask(r,ts,snapshot,error);else if(topic=="/local_path")ok=decodeLocalPath(r,ts,snapshot,error);else if(topic=="/global_path")ok=decodeGlobalPath(r,ts,snapshot,error);else if(topic.endsWith("/_action/status"))ok=updateActionStatus(r,ts,snapshot,error,actionDiagnostics);else if(topic.endsWith("/_action/feedback"))ok=updateActionFeedback(r,ts,snapshot,error,actionDiagnostics);
     if(!ok||!r.finished(error))return false;
     return true;
 }

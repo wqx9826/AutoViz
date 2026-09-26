@@ -115,7 +115,7 @@ protobuf 传递依赖和不同构建类型都需要在 Client/Server 重复处�
 - UI 行为依赖的字段使用显式 typed 字段；DiagnosticMetric 只承载扩展诊断。
 - 不兼容语义、单位或坐标变化提升握手的 protocol major。
 
-当前版本为 2.8。2.5 在 `VisualizationSnapshot` 新增 optional `perception_state=22`，其中的
+当前版本为 2.9。2.5 在 `VisualizationSnapshot` 新增 optional `perception_state=22`，其中的
 `RangeMotionDirective` 与 `InspectionGoal` 分别独立可选，旧快照缺失该字段保持兼容。2.6
 废弃了重复推导的控制状态事件和不具备独立来源的任务启动脉冲，其 field number 均已 reserved。
 2.7 保留旧 `ObstacleSet=16` 不变，并新增 optional `FinalTargetSet=23`：它承载当前 robot_ws
@@ -127,6 +127,12 @@ protobuf 传递依赖和不同构建类型都需要在 Client/Server 重复处�
 语义不变，Server 可同时发送其两组尾推记录与 field 20 的五组完整记录。它们的来源健康状态仍使用
 `DataKind` 12/13 与既有 `DATA_KIND_OBSTACLES`。Envelope 只包含 ClientHello、ServerHello、
 VisualizationSnapshot、Heartbeat 和 ProtocolError；v1 的订阅与增量 field number 已保留但不再使用。
+
+2.9 新增 optional `FinalTarget.boundary_polyline=9`（`Polyline2D`），只连接相邻点，
+不自动连接首尾、不填充。输入最多 128 点，XY 必须有限；去掉相邻重复点后至少两点，
+共线点合法，不校验面积。旧 `boundary=6` 保留原 Polygon2D 类型并标记 deprecated，
+当前 Adapter 不再输出该字段，Client 不把它重解释为折线。旧 Client 忽略 field 9 并显示
+参考点/半径保守圆；新 Client 连接旧 Server 时同样回退圆。major 保持 2，minor 升为 9。
 
 FrameCodec 的发送和接收 API 对称且显式返回错误：
 

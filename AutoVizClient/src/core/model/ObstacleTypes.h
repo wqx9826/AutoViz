@@ -19,7 +19,8 @@ enum class ObstacleShapeType {
     Point,
     Circle,
     Polygon,
-    Box
+    Box,
+    Polyline
 };
 
 // The current robot_ws FinalTarget message supplies a reference point and a
@@ -48,6 +49,7 @@ struct Obstacle {
     double width = 0.0;
     double height = 0.0;
     Polygon2D polygon;
+    Polyline2D polyline;
     Box2D boundingBox;
     Point2D anchorPoint;
     QVector<TrajectoryPoint> predictedTrajectory;

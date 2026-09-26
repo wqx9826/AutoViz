@@ -93,6 +93,8 @@ model::VisualizationChannel convertDataKind(wire::DataKind kind)
         return model::VisualizationChannel::RangeMotionDirective;
     case wire::DATA_KIND_INSPECTION_GOAL:
         return model::VisualizationChannel::InspectionGoal;
+    case wire::DATA_KIND_INSPECTION_RESPONSE:
+        return model::VisualizationChannel::InspectionResponse;
     case wire::DATA_KIND_UNKNOWN:
     default:
         return model::VisualizationChannel::Unknown;
@@ -439,6 +441,8 @@ model::Trajectory convertTrajectory(const wire::Trajectory& source)
     if (source.has_header()) {
         target.header = convertHeader(source.header());
     }
+    target.goalId = QString::fromStdString(source.goal_id());
+    target.isReverse = source.has_is_reverse() && source.is_reverse();
     target.points.reserve(source.point_size());
     for (const auto& point : source.point()) {
         target.points.push_back(convertTrajectoryPoint(point));
@@ -538,6 +542,7 @@ model::ObstacleList convertFinalTargets(const wire::FinalTargetSet& source)
         case 1: obstacle.classLabel = QStringLiteral("水雷"); break;
         case 2: obstacle.classLabel = QStringLiteral("渔网"); break;
         case 3: obstacle.classLabel = QStringLiteral("障碍物"); break;
+        case 4: obstacle.classLabel = QStringLiteral("小型障碍物"); break;
         default: obstacle.classLabel = QStringLiteral("未知(%1)").arg(item.final_class()); break;
         }
         obstacle.sourceTopic = QStringLiteral("fusion");
@@ -559,11 +564,26 @@ model::ObstacleList convertFinalTargets(const wire::FinalTargetSet& source)
         obstacle.width = item.radius_m() * 2.0;
         obstacle.finalTargetBoundaryState = model::FinalTargetBoundaryState::NotApplicable;
         if (item.final_class() == 2) {
-            if (item.boundary_valid() && item.has_boundary() && item.boundary().point_size() >= 3) {
-                obstacle.shape = model::ObstacleShapeType::Polygon;
-                obstacle.finalTargetBoundaryState = model::FinalTargetBoundaryState::Valid;
-                for (const auto& point : item.boundary().point()) {
-                    obstacle.polygon.vertices.push_back({point.x_m(), point.y_m()});
+            if (item.boundary_valid() && item.has_boundary_polyline()) {
+                bool valid = item.boundary_polyline().point_size() <= 128;
+                for (const auto& point : item.boundary_polyline().point()) {
+                    if (!point.has_x_m() || !point.has_y_m()
+                        || !std::isfinite(point.x_m()) || !std::isfinite(point.y_m())) {
+                        valid = false;
+                        break;
+                    }
+                    if (obstacle.polyline.isEmpty() || obstacle.polyline.back().x != point.x_m()
+                        || obstacle.polyline.back().y != point.y_m()) {
+                        obstacle.polyline.push_back({point.x_m(), point.y_m()});
+                    }
+                }
+                if (valid && obstacle.polyline.size() >= 2) {
+                    obstacle.shape = model::ObstacleShapeType::Polyline;
+                    obstacle.finalTargetBoundaryState = model::FinalTargetBoundaryState::Valid;
+                } else {
+                    obstacle.polyline.clear();
+                    obstacle.finalTargetBoundaryState = model::FinalTargetBoundaryState::InvalidFallbackCircle;
+                    obstacle.finalTargetBoundaryNote = QStringLiteral("渔网边界无效，已回退保守圆");
                 }
             } else if (!item.boundary_valid()) {
                 obstacle.finalTargetBoundaryState = model::FinalTargetBoundaryState::InvalidFallbackCircle;
@@ -806,12 +826,24 @@ model::InspectionGoalRuntimeStatus convertInspectionGoal(const wire::InspectionG
     }
     target.hasHeading = source.has_target_heading_rad();
     target.headingRad = source.target_heading_rad();
-    target.hasHoldOnArrival = source.has_hold_on_arrival();
-    target.holdOnArrival = source.hold_on_arrival();
     target.hasMode = source.has_mode();
     target.mode = static_cast<int>(source.mode());
-    target.hasSpeedLimit = source.has_speed_limit_mps();
-    target.speedLimitMps = source.speed_limit_mps();
+    return target;
+}
+
+model::InspectionResponseRuntimeStatus convertInspectionResponse(const wire::InspectionResponse& source)
+{
+    model::InspectionResponseRuntimeStatus target;
+    target.valid = true;
+    if (source.has_header()) target.header = convertHeader(source.header());
+    target.timestampMs = source.has_header() ? timestampMs(source.header()) : QDateTime::currentMSecsSinceEpoch();
+    target.hasTaskId = source.has_task_id(); target.taskId = static_cast<int>(source.task_id());
+    target.hasGoalId = source.has_goal_id(); target.goalId = source.goal_id();
+    target.hasTargetId = source.has_target_id(); target.targetId = source.target_id();
+    target.hasState = source.has_state(); target.state = static_cast<int>(source.state());
+    target.hasMode = source.has_mode(); target.mode = static_cast<int>(source.mode());
+    target.hasDistance = source.has_distance_to_goal_m(); target.distanceToGoalM = source.distance_to_goal_m();
+    target.hasMessage = source.has_message(); target.message = QString::fromStdString(source.message());
     return target;
 }
 
@@ -979,6 +1011,9 @@ datacenter::VisualizationSnapshot ProtocolModelConverter::toModelSnapshot(
         }
         if (perception.has_inspection_goal()) {
             target.inspectionGoalRuntimeStatus = convertInspectionGoal(perception.inspection_goal());
+        }
+        if (perception.has_inspection_response()) {
+            target.inspectionResponseRuntimeStatus = convertInspectionResponse(perception.inspection_response());
         }
     }
     if (source.has_runtime_state()) {

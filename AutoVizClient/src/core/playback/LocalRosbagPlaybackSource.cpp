@@ -142,9 +142,10 @@ private:
         emit progress(5,tr("正在完整解码 %1 条受支持消息").arg(supportedCount));
         m_centerTurnTransitions.clear();
         bool skippedLegacyFinalTargets=false;
+        bool skippedInvalidLocalPath=false;
         bool hasCenterTurnState=false;
         bool centerTurnState=false;
-        const QString decodeSql=messageUnionSql(QStringLiteral("WHERE t.name IN %1").arg(supportedTopicListSql()))+" ORDER BY timestamp,split_index,message_id";q.setForwardOnly(true);if(!q.exec(decodeSql)){error=q.lastError().text();return false;}qint64 n=0;while(q.next()){wire::VisualizationSnapshot scratch;QString detail;const QString topic=q.value(1).toString();if(!RobotWsCdrDecoder::decode(topic,q.value(2).toString(),q.value(3).toByteArray(),q.value(0).toULongLong(),&scratch,&detail)){if(topic==QStringLiteral("/targets/final_objects")){if(!skippedLegacyFinalTargets){info.warnings<<tr("已跳过不兼容的旧 FinalTargetArray：%1").arg(detail);skippedLegacyFinalTargets=true;}++n;continue;}error=tr("消息解码失败：%1，第 %2 条：%3").arg(topic).arg(n+1).arg(detail);return false;}if(topic==QStringLiteral("/chassis_command")&&scratch.has_control_command()){ const bool active=scratch.control_command().maneuver()==wire::ControlCommand::MANEUVER_YAW_IN_PLACE;if(!hasCenterTurnState||active!=centerTurnState){m_centerTurnTransitions.push_back({{q.value(0).toLongLong(),q.value(4).toInt(),q.value(5).toLongLong()},active});hasCenterTurnState=true;centerTurnState=active;}}++n;if(n%10000==0)emit progress(5+static_cast<int>(94.0*n/supportedCount),tr("已验证 %1 / %2 条消息").arg(n).arg(supportedCount));}return true;
+        const QString decodeSql=messageUnionSql(QStringLiteral("WHERE t.name IN %1").arg(supportedTopicListSql()))+" ORDER BY timestamp,split_index,message_id";q.setForwardOnly(true);if(!q.exec(decodeSql)){error=q.lastError().text();return false;}qint64 n=0;while(q.next()){wire::VisualizationSnapshot scratch;QString detail;const QString topic=q.value(1).toString();if(!RobotWsCdrDecoder::decode(topic,q.value(2).toString(),q.value(3).toByteArray(),q.value(0).toULongLong(),&scratch,&detail)){if(topic==QStringLiteral("/targets/final_objects")){if(!skippedLegacyFinalTargets){info.warnings<<tr("已跳过不兼容的旧 FinalTargetArray：%1").arg(detail);skippedLegacyFinalTargets=true;}++n;continue;}if(topic==QStringLiteral("/local_path")){if(!skippedInvalidLocalPath){info.warnings<<tr("已跳过无法解码的 /local_path 帧；其他通道可继续回放。首个错误：%1").arg(detail);skippedInvalidLocalPath=true;}++n;continue;}error=tr("消息解码失败：%1，第 %2 条：%3").arg(topic).arg(n+1).arg(detail);return false;}if(topic==QStringLiteral("/chassis_command")&&scratch.has_control_command()){ const bool active=scratch.control_command().maneuver()==wire::ControlCommand::MANEUVER_YAW_IN_PLACE;if(!hasCenterTurnState||active!=centerTurnState){m_centerTurnTransitions.push_back({{q.value(0).toLongLong(),q.value(4).toInt(),q.value(5).toLongLong()},active});hasCenterTurnState=true;centerTurnState=active;}}++n;if(n%10000==0)emit progress(5+static_cast<int>(94.0*n/supportedCount),tr("已验证 %1 / %2 条消息").arg(n).arg(supportedCount));}return true;
     }
     static bool keyLess(const OrderingKey& left, const OrderingKey& right)
     {
@@ -207,11 +208,15 @@ private:
         resetSnapshot();
         const QString countSql=QStringLiteral("SELECT name,COUNT(*),MAX(timestamp) FROM (%1) GROUP BY name").arg(unionSql("m.timestamp timestamp,t.name name",QStringLiteral("WHERE m.timestamp <= ? AND t.name IN %1").arg(supportedTopicListSql())));
         QSqlQuery counts(m_db);counts.prepare(countSql);for(int i=0;i<m_files.size();++i)counts.addBindValue(absolute);if(counts.exec())while(counts.next()){m_counts[counts.value(0).toString()]=counts.value(1).toULongLong();m_lastTimes[counts.value(0).toString()]=counts.value(2).toLongLong();}
-        // Failed legacy/truncated FinalTarget frames are intentionally ignored.
-        // Recompute this topic below from successfully decoded frames rather than
-        // letting the SQL-level raw message count advertise stale data as fresh.
+        // Failed FinalTarget/local-path frames are intentionally ignored.
+        // Recompute these topics below from successfully decoded frames rather
+        // than letting raw SQL counts advertise stale data as fresh.
         m_counts.remove(QStringLiteral("/targets/final_objects"));
         m_lastTimes.remove(QStringLiteral("/targets/final_objects"));
+        // Old or damaged local-path CDR frames must not make the path appear
+        // fresh after a seek. Count only frames the decoder can actually use.
+        m_counts.remove(QStringLiteral("/local_path"));
+        m_lastTimes.remove(QStringLiteral("/local_path"));
 
         const OrderingKey targetKey{absolute,std::numeric_limits<int>::max(),std::numeric_limits<qint64>::max()};
         bool centerAtTarget=false;
@@ -228,11 +233,12 @@ private:
         QVector<PendingMessage> latest;
         for(const auto& topic:RobotWsCdrDecoder::supportedTopics()){
             const bool finalTargets = topic == QStringLiteral("/targets/final_objects");
+            const bool localPath = topic == QStringLiteral("/local_path");
             const QString sql=messageUnionSql("WHERE m.timestamp <= ? AND t.name = ?")
                                   + " ORDER BY timestamp DESC,split_index DESC,message_id DESC"
-                                  + (finalTargets ? QString{} : QStringLiteral(" LIMIT 1"));
+                                  + ((finalTargets || localPath) ? QString{} : QStringLiteral(" LIMIT 1"));
             QSqlQuery q(m_db);q.prepare(sql);for(int i=0;i<m_files.size();++i){q.addBindValue(absolute);q.addBindValue(topic);}if(!q.exec())continue;
-            if (!finalTargets) { if(q.next()) latest.push_back(messageFromRow(q)); continue; }
+            if (!finalTargets && !localPath) { if(q.next()) latest.push_back(messageFromRow(q)); continue; }
 
             quint64 validCount = 0;
             bool haveLatestValid = false;
@@ -352,10 +358,11 @@ private:
 
             const PendingMessage message = messageFromRow(m_query);
             const bool finalTargets = message.topic == QStringLiteral("/targets/final_objects");
-            if (finalTargets) {
+            const bool localPath = message.topic == QStringLiteral("/local_path");
+            if (finalTargets || localPath) {
                 const quint64 nextSequence = m_counts.value(message.topic) + 1;
-                // A legacy or damaged FinalTarget CDR frame is skipped without
-                // mutating its last successful snapshot or freshness metadata.
+                // Legacy FinalTarget and malformed local-path frames are
+                // skipped without mutating the last valid snapshot/freshness.
                 if (applyMessage(message, nextSequence)) {
                     m_counts[message.topic] = nextSequence;
                     m_lastTimes[message.topic] = message.timestampNs;

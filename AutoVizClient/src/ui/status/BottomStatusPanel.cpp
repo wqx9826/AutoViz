@@ -350,6 +350,19 @@ QString inspectionModeText(int mode)
     }
 }
 
+QString inspectionResponseStateText(int state)
+{
+    switch (state) {
+    case 0: return QStringLiteral("未知");
+    case 1: return QStringLiteral("已接受");
+    case 2: return QStringLiteral("移动中");
+    case 3: return QStringLiteral("已到达");
+    case 4: return QStringLiteral("失败");
+    case 5: return QStringLiteral("已取消");
+    default: return QStringLiteral("未知（%1）").arg(state);
+    }
+}
+
 QString dataSourceText(autoviz::datacenter::VisualizationInputSource inputSource)
 {
     switch (inputSource) {
@@ -1829,9 +1842,7 @@ void BottomStatusPanel::setupPerceptionTab()
         {QStringLiteral("perception.inspection.mode"), tr("模式")},
         {QStringLiteral("perception.inspection.target"), tr("目标点 X/Y/Z (m)")},
         {QStringLiteral("perception.inspection.observation"), tr("观察点 X/Y/Z (m)")},
-        {QStringLiteral("perception.inspection.heading"), tr("目标航向")},
-        {QStringLiteral("perception.inspection.hold"), tr("到点保持")},
-        {QStringLiteral("perception.inspection.speed"), tr("限速 (m/s)")}};
+        {QStringLiteral("perception.inspection.heading"), tr("目标航向")}};
     const auto finalFields = QVector<QPair<QString, QString>>{
         {QStringLiteral("perception.final.topic"), tr("Topic 状态")},
         {QStringLiteral("perception.final.time"), tr("更新时间")},
@@ -1839,8 +1850,15 @@ void BottomStatusPanel::setupPerceptionTab()
         {QStringLiteral("perception.final.mine_number"), tr("水雷统计数")},
         {QStringLiteral("perception.final.count"), tr("目标数量")},
         {QStringLiteral("perception.final.rejection"), tr("拒绝原因")}};
+    const auto responseFields = QVector<QPair<QString, QString>>{
+        {QStringLiteral("perception.response.topic"), tr("Topic")},
+        {QStringLiteral("perception.response.time"), tr("更新时间")},
+        {QStringLiteral("perception.response.ids"), tr("任务 / Goal / 目标 ID")},
+        {QStringLiteral("perception.response.state"), tr("状态")},
+        {QStringLiteral("perception.response.mode"), tr("模式")}};
     layout->addWidget(createDetailGroup(content, tr("测距运动请求"), rangeFields), 0, 0);
     layout->addWidget(createDetailGroup(content, tr("观察目标请求"), inspectionFields), 0, 1);
+    layout->addWidget(createDetailGroup(content, tr("观察执行反馈"), responseFields), 1, 0, 1, 2);
 
     auto* finalGroup = new QGroupBox(tr("最终融合目标"), content);
     auto* finalLayout = new QVBoxLayout(finalGroup);
@@ -1892,10 +1910,10 @@ void BottomStatusPanel::setupPerceptionTab()
     }
     m_finalTargetTable->setMinimumHeight(scale.scaled(220));
     finalLayout->addWidget(m_finalTargetTable);
-    layout->addWidget(finalGroup, 1, 0, 1, 2);
+    layout->addWidget(finalGroup, 2, 0, 1, 2);
     layout->setColumnStretch(0, 1);
     layout->setColumnStretch(1, 1);
-    layout->setRowStretch(2, 1);
+    layout->setRowStretch(3, 1);
 
     scrollArea->setWidget(content);
     m_detailTabs->addTab(scrollArea, tr("感知信息"));
@@ -2227,8 +2245,12 @@ void BottomStatusPanel::updateStateTabs(const autoviz::datacenter::Visualization
     setDetailValue(QStringLiteral("perception.inspection.target"), inspection.valid && inspection.hasTargetPosition ? QStringLiteral("%1 / %2 / %3").arg(formatNumber(inspection.targetPosition.x), formatNumber(inspection.targetPosition.y), formatNumber(inspection.targetPosition.z)) : inspection.valid ? QStringLiteral("该 Server 无此信息") : QStringLiteral("--"));
     setDetailValue(QStringLiteral("perception.inspection.observation"), inspection.valid && inspection.hasObservationPosition ? QStringLiteral("%1 / %2 / %3").arg(formatNumber(inspection.observationPosition.x), formatNumber(inspection.observationPosition.y), formatNumber(inspection.observationPosition.z)) : inspection.valid ? QStringLiteral("该 Server 无此信息") : QStringLiteral("--"));
     setDetailValue(QStringLiteral("perception.inspection.heading"), inspection.valid && inspection.hasHeading ? formatAngleDegrees(inspection.headingRad) : inspection.valid ? QStringLiteral("该 Server 无此信息") : QStringLiteral("--"));
-    setDetailValue(QStringLiteral("perception.inspection.hold"), inspection.valid && inspection.hasHoldOnArrival ? displayBool(true, inspection.holdOnArrival) : inspection.valid ? QStringLiteral("该 Server 无此信息") : QStringLiteral("--"));
-    setDetailValue(QStringLiteral("perception.inspection.speed"), inspection.valid && inspection.hasSpeedLimit ? formatNumber(inspection.speedLimitMps) : inspection.valid ? QStringLiteral("该 Server 无此信息") : QStringLiteral("--"));
+    const auto& response = snapshot.inspectionResponseRuntimeStatus;
+    setDetailValue(QStringLiteral("perception.response.topic"), QStringLiteral("/navigation/inspection_response"));
+    setDetailValue(QStringLiteral("perception.response.time"), response.valid ? formatTime(response.timestampMs) : QStringLiteral("--"));
+    setDetailValue(QStringLiteral("perception.response.ids"), response.valid && response.hasTaskId && response.hasGoalId && response.hasTargetId ? QStringLiteral("%1 / %2 / %3").arg(response.taskId).arg(response.goalId).arg(response.targetId) : response.valid ? QStringLiteral("该 Server 无此信息") : QStringLiteral("--"));
+    setDetailValue(QStringLiteral("perception.response.state"), response.valid && response.hasState ? inspectionResponseStateText(response.state) : response.valid ? QStringLiteral("该 Server 无此信息") : QStringLiteral("--"));
+    setDetailValue(QStringLiteral("perception.response.mode"), response.valid && response.hasMode ? inspectionModeText(response.mode) : response.valid ? QStringLiteral("该 Server 无此信息") : QStringLiteral("--"));
     setDetailValue(QStringLiteral("perception.final.topic"), perceptionTopicText(finalTopic, snapshot.runtimeStatus.inputSource));
     setDetailValue(QStringLiteral("perception.final.time"), finalTargets.valid ? formatTime(finalTargets.timestampMs) : QStringLiteral("--"));
     setDetailValue(QStringLiteral("perception.final.task_id"), finalTargets.valid && finalTargets.hasTaskId ? QString::number(finalTargets.taskId) : finalTargets.valid ? QStringLiteral("该 Server 无此信息") : QStringLiteral("--"));
@@ -2241,7 +2263,7 @@ void BottomStatusPanel::updateStateTabs(const autoviz::datacenter::Visualization
             const auto& target = snapshot.obstacles.at(row);
             QString shape = tr("保守圆");
             if (target.finalTargetBoundaryState == autoviz::model::FinalTargetBoundaryState::Valid) {
-                shape = tr("渔网边界");
+                shape = tr("渔网折线");
             } else if (target.finalTargetBoundaryState
                        == autoviz::model::FinalTargetBoundaryState::InvalidFallbackCircle) {
                 shape = tr("边界无效，回退圆");
@@ -2254,7 +2276,8 @@ void BottomStatusPanel::updateStateTabs(const autoviz::datacenter::Visualization
                                         formatNumber(target.position.position.x),
                                         formatNumber(target.position.position.y),
                                         formatNumber(target.conservativeRadius),
-                                        QString::number(target.polygon.vertices.size()),
+                                        QString::number(target.isFinalTarget ? target.polyline.size()
+                                                                            : target.polygon.vertices.size()),
                                         shape, formatTime(target.header.timestamp)};
             for (int column = 0; column < values.size(); ++column) {
                 m_finalTargetTable->setItem(row, column, makeAlignedItem(values.at(column), Qt::AlignCenter));

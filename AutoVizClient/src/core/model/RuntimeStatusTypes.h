@@ -21,7 +21,8 @@ enum class VisualizationChannel {
     RuntimeState,
     VehicleParameters,
     RangeMotionDirective,
-    InspectionGoal
+    InspectionGoal,
+    InspectionResponse
 };
 
 struct TopicStatus {
@@ -316,12 +317,32 @@ struct InspectionGoalRuntimeStatus {
     Vector3D observationPosition;
     bool hasHeading = false;
     double headingRad = 0.0;
-    bool hasHoldOnArrival = false;
-    bool holdOnArrival = false;
     bool hasMode = false;
     int mode = 0;
+    bool hasHoldOnArrival = false;
+    bool holdOnArrival = false;
     bool hasSpeedLimit = false;
     double speedLimitMps = 0.0;
+};
+
+struct InspectionResponseRuntimeStatus {
+    bool valid = false;
+    Header header;
+    qint64 timestampMs = 0;
+    bool hasTaskId = false;
+    int taskId = 0;
+    bool hasGoalId = false;
+    quint32 goalId = 0;
+    bool hasTargetId = false;
+    quint32 targetId = 0;
+    bool hasState = false;
+    int state = 0;
+    bool hasMode = false;
+    int mode = 0;
+    bool hasDistance = false;
+    double distanceToGoalM = 0.0;
+    bool hasMessage = false;
+    QString message;
 };
 
 struct FinalTargetSetRuntimeStatus {
