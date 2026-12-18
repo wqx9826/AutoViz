@@ -2,6 +2,7 @@
 param(
     [ValidateRange(1, 1024)]
     [int]$Parallel = [Environment]::ProcessorCount,
+    [switch]$VerifyCatalog,
     [switch]$Run
 )
 
@@ -14,25 +15,54 @@ $PackageDir = Join-Path $ClientDir 'package\AutoViz-MinGW'
 $CacheFile = Join-Path $BuildDir 'CMakeCache.txt'
 
 if (-not (Test-Path -LiteralPath $CacheFile -PathType Leaf)) {
-    throw "未找到已配置的 Client 构建目录：$BuildDir`n请先在 CLion/Qt Creator 中配置并完成 Release 构建，或按 README 使用 MinGW Makefiles 配置该目录。"
+    throw "Configure the Client build directory first (see README): $BuildDir"
+}
+
+if ($VerifyCatalog) {
+    cmake -S $ClientDir -B $BuildDir -DAUTOVIZ_CATALOG_TESTS=ON
+    if ($LASTEXITCODE -ne 0) { throw "Failed to configure catalog tests" }
 }
 
 cmake --build $BuildDir --config Release --parallel $Parallel
 if ($LASTEXITCODE -ne 0) {
-    throw "Client Release 构建失败，退出码：$LASTEXITCODE"
+    throw "Client Release build failed: $LASTEXITCODE"
 }
 
 cmake -E remove_directory $PackageDir
 if ($LASTEXITCODE -ne 0) {
-    throw "无法清理旧发布目录：$PackageDir"
+    throw "Failed to clean the previous package: $PackageDir"
 }
 
 cmake --install $BuildDir --config Release --prefix $PackageDir
 if ($LASTEXITCODE -ne 0) {
-    throw "Client 安装/打包失败，退出码：$LASTEXITCODE"
+    throw "Client installation failed: $LASTEXITCODE"
 }
 
-Write-Host "发布包已生成：$PackageDir"
+if ($VerifyCatalog) {
+    $Bin = Join-Path $PackageDir 'bin'
+    $Probe = Join-Path $BuildDir 'AutoVizCatalogScan.exe'
+    if (-not (Test-Path -LiteralPath $Probe -PathType Leaf)) {
+        $Probe = Join-Path $BuildDir 'Release\AutoVizCatalogScan.exe'
+    }
+    $InstalledProbe = Join-Path $Bin 'AutoVizCatalogScan.exe'
+    Copy-Item -LiteralPath $Probe -Destination $InstalledProbe
+    $OldPath = $env:Path
+    $OldPlugins = $env:QT_PLUGIN_PATH
+    Push-Location $Bin
+    try {
+        $env:Path = "$Bin;$env:SystemRoot\System32;$env:SystemRoot"
+        $env:QT_PLUGIN_PATH = $null
+        & $InstalledProbe --self-test
+        if ($LASTEXITCODE -ne 0) { throw "Packaged catalog self-test failed" }
+    } finally {
+        $env:Path = $OldPath
+        $env:QT_PLUGIN_PATH = $OldPlugins
+        Pop-Location
+        Remove-Item -LiteralPath $InstalledProbe
+    }
+}
+
+Write-Host "Package ready: $PackageDir"
 if ($Run) {
     & (Join-Path $PackageDir 'bin\AutoViz.exe')
 }

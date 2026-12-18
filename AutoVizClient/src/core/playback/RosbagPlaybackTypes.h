@@ -42,6 +42,7 @@ struct RosbagInfo {
     bool isValid() const { return !directory.isEmpty() && startTimeNs > 0 && endTimeNs >= startTimeNs; }
 };
 
+QString playbackClockText(qint64 ns, bool precise = false);
 QString playbackStateText(PlaybackState state);
 
 }  // namespace autoviz::playback

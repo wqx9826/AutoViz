@@ -9,8 +9,12 @@ AutoVizClient  protobuf/TCP -> Qt UI
 ```
 
 AutoVizClient 还可在不启动 Server、ROS2、WSL 或虚拟机的情况下，直接打开 robot_ws
-录制的 ROS2 Humble `sqlite3` bag。菜单栏选择“回放数据”，加载包含 `metadata.yaml` 和
-`.db3` 分片的目录即可进行验证、播放、暂停、跳转及 0.1×～8× 调速。
+录制的 ROS2 Humble `sqlite3` bag。菜单栏选择“回放数据 → 选择实验文件夹”，可选单个 bag 或任意上级目录。
+Linux 和 Windows 共用原生扫描器，自动递归搜索和增量更新，无需约定日期目录、包名、外部索引、Python 或 zstd 命令。
+单击预览实验，双击从头回放，单击阶段精确跳转。
+支持普通 `.db3` 和 zstd 文件级分卷，主视图右上角的回放面板可调速、重播、前后跳转 15 秒、暂停或继续，底部进度条支持点击和拖动定位。
+单击实验后可选“从头播放”或[导出 CSV](AutoVizClient/README.md#只分享-csv)。默认生成一份按时间对齐的 58 列分析总表，也可按话题导出原始明细。
+详见 [实验目录与回放](AutoVizClient/README.md#实验目录与回放)。
 
 `main` 是当前 C/S v2 主线。此前现场稳定的 ROS2/Qt 单体版本保留在
 `legacy/ros2-qt-monolith` 分支，供现场回溯与对照，不再作为后续开发基线。

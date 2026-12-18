@@ -1,5 +1,7 @@
 include(GNUInstallDirs)
 
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/快速上手.txt" DESTINATION ".")
+
 if(WIN32)
     install(TARGETS AutoViz
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
@@ -36,13 +38,16 @@ if(WIN32)
             DESTINATION "${CMAKE_INSTALL_BINDIR}/plugins/sqldrivers"
         )
 
-        install(CODE "set(autoviz_runtime_search_dirs [==[$<TARGET_FILE_DIR:Qt6::Core>;$<TARGET_FILE_DIR:protobuf::libprotobuf>]==])")
+        get_filename_component(autoviz_compiler_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        install(CODE "set(autoviz_runtime_plugins [==[$<TARGET_FILE:Qt6::QWindowsIntegrationPlugin>;$<TARGET_FILE:Qt6::QSQLiteDriverPlugin>]==])")
+        install(CODE "set(autoviz_runtime_search_dirs [==[$<TARGET_FILE_DIR:Qt6::Core>;${autoviz_compiler_dir};$<TARGET_FILE_DIR:protobuf::libprotobuf>]==])")
         install(CODE [=[
         if(POLICY CMP0207)
             cmake_policy(SET CMP0207 NEW)
         endif()
         file(GET_RUNTIME_DEPENDENCIES
             EXECUTABLES "${CMAKE_INSTALL_PREFIX}/bin/AutoViz.exe"
+            MODULES ${autoviz_runtime_plugins}
             RESOLVED_DEPENDENCIES_VAR autoviz_runtime_dependencies
             UNRESOLVED_DEPENDENCIES_VAR autoviz_unresolved_dependencies
             DIRECTORIES ${autoviz_runtime_search_dirs}
@@ -142,6 +147,8 @@ else()
         foreach(autoviz_dependency IN LISTS autoviz_runtime_dependencies)
             if(autoviz_dependency MATCHES "/libQt5[^/]*\\.so" OR
                autoviz_dependency MATCHES "/libicu[^/]*\\.so" OR
+               autoviz_dependency MATCHES "/libsqlite3[^/]*\\.so" OR
+               autoviz_dependency MATCHES "/libzstd[^/]*\\.so" OR
                autoviz_dependency MATCHES "/libprotobuf[^/]*\\.so")
                 file(REAL_PATH "${autoviz_dependency}" autoviz_dependency_real)
                 file(INSTALL

@@ -4,7 +4,12 @@
 #include <QWidget>
 
 class QDoubleSpinBox;
+class QLabel;
+class QSlider;
 class QVariantAnimation;
+class QToolButton;
+namespace autoviz::ui::theme { struct ThemePalette; }
+namespace autoviz::playback { enum class PlaybackState; }
 
 namespace autoviz::ui::playback {
 
@@ -60,17 +65,31 @@ class PlaybackSpeedWidget final : public QFrame {
 public:
     explicit PlaybackSpeedWidget(QWidget* parent=nullptr);
     void setRate(double rate);
+    void setPosition(qint64 positionNs, qint64 durationNs);
+    void setPlaybackState(autoviz::playback::PlaybackState state);
+    void applyTheme(const theme::ThemePalette& palette);
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
 
 signals:
     void rateChanged(double rate);
+    void pauseRequested(bool pause);
+    void skipRequested(int seconds);
+    void restartRequested();
+    void seekRequested(qint64 positionNs);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
     int nearestStep(double rate) const;
+    qint64 timeAt(int value) const;
+    qint64 m_durationNs = 0;
+    QSlider* m_progress = nullptr;
+    QLabel* m_elapsed = nullptr;
+    QLabel* m_total = nullptr;
+    QToolButton* m_pause = nullptr;
+    QToolButton* m_forward = nullptr;
     PillRateSlider* m_slider = nullptr;
     QDoubleSpinBox* m_spin = nullptr;
 };

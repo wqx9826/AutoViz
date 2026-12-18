@@ -14,6 +14,7 @@
 #include "ui/theme/UiScaleManager.h"
 #include "ui/theme/UiThemeManager.h"
 #include "ui/playback/PlaybackSpeedWidget.h"
+#include "core/playback/RosbagPlaybackTypes.h"
 
 namespace {
 constexpr double kMinorGridSpacing = 1.0;
@@ -28,23 +29,40 @@ VisualizationView::VisualizationView(QWidget* parent)
     : QGraphicsView(parent)
 {
     setupScene();
-    auto* speed = new autoviz::ui::playback::PlaybackSpeedWidget(viewport());
-    m_playbackSpeedWidget = speed;
-    speed->hide();
-    connect(speed, &autoviz::ui::playback::PlaybackSpeedWidget::rateChanged,
+    using autoviz::ui::playback::PlaybackSpeedWidget;
+    m_playbackSpeedWidget = new PlaybackSpeedWidget(viewport());
+    m_playbackSpeedWidget->hide();
+    connect(m_playbackSpeedWidget, &PlaybackSpeedWidget::rateChanged,
             this, &VisualizationView::playbackRateChanged);
+    connect(m_playbackSpeedWidget, &PlaybackSpeedWidget::pauseRequested,
+            this, &VisualizationView::playbackPauseRequested);
+    connect(m_playbackSpeedWidget, &PlaybackSpeedWidget::skipRequested,
+            this, &VisualizationView::playbackSkipRequested);
+    connect(m_playbackSpeedWidget, &PlaybackSpeedWidget::restartRequested,
+            this, &VisualizationView::playbackRestartRequested);
+    connect(m_playbackSpeedWidget, &PlaybackSpeedWidget::seekRequested,
+            this, &VisualizationView::playbackSeekRequested);
 }
 
-void VisualizationView::setPlaybackSpeedVisible(bool visible)
+void VisualizationView::setPlaybackState(autoviz::playback::PlaybackState state)
 {
-    if (m_playbackSpeedWidget == nullptr) return;
+    using autoviz::playback::PlaybackState;
+    const bool visible = state == PlaybackState::Playing || state == PlaybackState::Paused
+                         || state == PlaybackState::Completed;
+    m_playbackSpeedWidget->setPlaybackState(state);
     m_playbackSpeedWidget->setVisible(visible);
-    if (visible) { updateOverlayGeometry(); m_playbackSpeedWidget->raise(); }
+    updateOverlayGeometry();
+    if (visible) m_playbackSpeedWidget->raise();
 }
 
 void VisualizationView::setPlaybackRate(double rate)
 {
-    if (auto* speed = qobject_cast<autoviz::ui::playback::PlaybackSpeedWidget*>(m_playbackSpeedWidget)) speed->setRate(rate);
+    m_playbackSpeedWidget->setRate(rate);
+}
+
+void VisualizationView::setPlaybackPosition(qint64 positionNs, qint64 durationNs)
+{
+    m_playbackSpeedWidget->setPosition(positionNs, durationNs);
 }
 
 void VisualizationView::resetView()
@@ -104,6 +122,7 @@ void VisualizationView::setGridVisible(bool visible)
 
 void VisualizationView::applyTheme(const autoviz::ui::theme::ThemePalette& palette)
 {
+    if (m_playbackSpeedWidget) m_playbackSpeedWidget->applyTheme(palette);
     m_backgroundColor = palette.dark ? QColor("#17212B") : QColor("#F2F6FA");
     m_minorGridColor = palette.dark ? QColor("#223141") : QColor("#DDE6EF");
     m_majorGridColor = palette.dark ? QColor("#35506A") : QColor("#B8C7D6");
@@ -651,6 +670,13 @@ void VisualizationView::setupScene()
     applyTheme(autoviz::ui::theme::UiThemeManager::instance().effectivePalette());
 }
 
+void VisualizationView::setStagePanel(QWidget* panel)
+{
+    if (panel->parentWidget() != viewport()) panel->setParent(viewport());
+    m_stagePanel = panel;
+    updateOverlayGeometry();
+}
+
 void VisualizationView::updateOverlayGeometry()
 {
     if (m_overlayLabel == nullptr) {
@@ -662,18 +688,35 @@ void VisualizationView::updateOverlayGeometry()
     const int maxWidth = qMin(scale.scaled(240), qMax(scale.scaled(180), viewport()->width() / 5));
     m_overlayLabel->setFixedWidth(maxWidth);
     m_overlayLabel->adjustSize();
-    m_overlayLabel->move(scale.scaled(8), scale.scaled(8));
+    const int margin = scale.scaled(8);
+    int leftTop = margin;
+    int rightTop = margin;
+    if (m_playbackSpeedWidget && !m_playbackSpeedWidget->isHidden()) {
+        const int available = viewport()->width() - maxWidth - 3 * margin;
+        const int minimum = m_playbackSpeedWidget->minimumSizeHint().width();
+        const int preferred = m_playbackSpeedWidget->sizeHint().width();
+        const int width = qBound(minimum, available, qMax(preferred, minimum));
+        m_playbackSpeedWidget->resize(width, m_playbackSpeedWidget->sizeHint().height());
+        m_playbackSpeedWidget->move(qMax(0, viewport()->width() - width - margin), margin);
+        rightTop += m_playbackSpeedWidget->height() + margin;
+        if (available < minimum) leftTop = rightTop;
+    }
+    if (m_stagePanel && !m_stagePanel->isHidden()) {
+        const int width = m_playbackSpeedWidget->isHidden() ? m_playbackSpeedWidget->sizeHint().width()
+                                                          : m_playbackSpeedWidget->width();
+        const int height = qMin(m_stagePanel->property("preferredHeight").toInt(),
+                                qMax(40,viewport()->height()-rightTop-margin));
+        m_stagePanel->setGeometry(qMax(0,viewport()->width()-width-margin),rightTop,width,height);
+        if (leftTop == rightTop) leftTop += height+margin;
+        rightTop += height+margin;
+    }
+    m_overlayLabel->move(margin, leftTop);
 
     if (m_verticalStatusLabel != nullptr) {
         const int verticalMaxWidth = qMin(qMax(scale.scaled(210), viewport()->width() / 4), scale.scaled(300));
         m_verticalStatusLabel->setFixedWidth(verticalMaxWidth);
         m_verticalStatusLabel->adjustSize();
-        m_verticalStatusLabel->move(qMax(scale.scaled(8), viewport()->width() - verticalMaxWidth - scale.scaled(8)), scale.scaled(8));
-    }
-    if (m_playbackSpeedWidget != nullptr) {
-        m_playbackSpeedWidget->adjustSize();
-        m_playbackSpeedWidget->move(qMax(scale.scaled(8), viewport()->width() - m_playbackSpeedWidget->width() - scale.scaled(8)),
-                                    scale.scaled(8));
+        m_verticalStatusLabel->move(qMax(margin, viewport()->width() - verticalMaxWidth - margin), rightTop);
     }
 }
 

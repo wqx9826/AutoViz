@@ -7,6 +7,9 @@
 #include <QString>
 #include <QVector>
 
+namespace autoviz::playback { enum class PlaybackState; }
+namespace autoviz::ui::playback { class PlaybackSpeedWidget; }
+
 class QLabel;
 class QPainter;
 
@@ -60,11 +63,17 @@ public:
     void clearVerticalProfileFrame();
     double minorGridSpacingMeters() const;
     double majorGridSpacingMeters() const;
-    void setPlaybackSpeedVisible(bool visible);
+    void setPlaybackState(autoviz::playback::PlaybackState state);
     void setPlaybackRate(double rate);
+    void setStagePanel(QWidget* panel);
+    void setPlaybackPosition(qint64 positionNs, qint64 durationNs);
 
 signals:
     void playbackRateChanged(double rate);
+    void playbackPauseRequested(bool pause);
+    void playbackSkipRequested(int seconds);
+    void playbackRestartRequested();
+    void playbackSeekRequested(qint64 positionNs);
     void manualNavigationStarted();
 
 protected:
@@ -90,9 +99,10 @@ private:
     bool m_isPanning = false;
     QPoint m_lastMousePosition;
     qreal m_zoomFactor = 1.0;
+    QWidget* m_stagePanel = nullptr;
     QLabel* m_overlayLabel = nullptr;
     QLabel* m_verticalStatusLabel = nullptr;
-    QWidget* m_playbackSpeedWidget = nullptr;
+    autoviz::ui::playback::PlaybackSpeedWidget* m_playbackSpeedWidget = nullptr;
     VerticalProfileFrame m_verticalProfileFrame;
     QRectF m_lastFitRegion;
     bool m_autoFitEnabled = true;

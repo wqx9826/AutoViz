@@ -61,6 +61,7 @@ private:
     void refreshVisualization();
     void initializeRemoteDataSource();
     void initializeLocalPlaybackSource();
+    void resetPlaybackView();
     void openConnectionDialog();
     void openRosbagPlaybackDialog();
     void openMainViewDisplayConfigDialog();

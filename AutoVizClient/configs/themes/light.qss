@@ -182,3 +182,65 @@ QScrollBar::handle {
     background: #D5DAE1;
     border-radius: 4px;
 }
+
+QFrame#phasePanel {
+    background: #FFFFFF;
+    border: 1px solid #CFDCE6;
+    border-radius: 12px;
+}
+QToolButton#phaseToggle {
+    background: transparent;
+    border: none;
+    padding: 3px 6px;
+    font-weight: 600;
+    color: #004D7A;
+}
+QToolButton#phaseToggle:hover { background: #EFF6FC; border-radius: 6px; }
+QLabel#catalogPath, QLabel#catalogScanStatus { color: #41576B; }
+QTreeWidget#phaseNavigation, QTreeWidget#catalogBags, QTreeWidget#catalogStages {
+    background: #FFFFFF;
+    color: #14283C;
+    border: none;
+    alternate-background-color: #EFF6FC;
+    selection-background-color: #D9EDFB;
+    selection-color: #004D7A;
+}
+QTreeWidget#phaseNavigation::item, QTreeWidget#catalogBags::item, QTreeWidget#catalogStages::item {
+    padding: 4px 5px;
+}
+QTreeWidget#phaseNavigation::item:selected, QTreeWidget#catalogBags::item:selected, QTreeWidget#catalogStages::item:selected {
+    background: #D9EDFB;
+    color: #004D7A;
+}
+QTreeWidget#catalogBags QHeaderView::section, QTreeWidget#catalogStages QHeaderView::section {
+    color: #41576B;
+    background: #FFFFFF;
+}
+
+QDialog#csvOptions QCheckBox::indicator:unchecked {
+    border: 1px solid #8999A9;
+    border-radius: 3px;
+    width: 12px;
+    height: 12px;
+}
+
+QPushButton[primary="true"] {
+    background: #006CA8;
+    color: white;
+    border: 1px solid #006CA8;
+    font-weight: 600;
+}
+QPushButton[primary="true"]:hover { background: #005A90; }
+QPushButton[primary="true"]:disabled { background: #DDE5ED; border-color: #DDE5ED; color: #586B7E; }
+QLabel#catalogCount, QLabel#folderName, QLabel#stageHint { color: #51667C; }
+QLabel#stageHint { padding: 4px 8px; }
+QPushButton#catalogMore { padding-right: 20px; }
+QPushButton#singleBag { background: transparent; border: none; color: #006CA8; }
+QPushButton#singleBag:hover { text-decoration: underline; }
+QLineEdit#catalogSearch {
+    border: 1px solid #BECBDC;
+    border-radius: 5px;
+    background: white;
+    padding: 0px 8px;
+}
+QLineEdit#catalogSearch:focus { border-color: #0077B6; }

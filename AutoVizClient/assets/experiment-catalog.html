@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>实验 Bag 目录</title>
+<style>
+:root { font-family: Inter, "Noto Sans CJK SC", system-ui, sans-serif; color: #192d2b; background: #f4f7f4; --muted: #4b625c; --line: #d9e3dd; --accent: #146251; --soft: #e9f3ed; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+header { background: #123a33; color: #fff; }
+.shell { width: min(1040px, calc(100% - 40px)); margin: auto; }
+header .shell { padding: 34px 0 30px; display: flex; align-items: end; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+h1 { margin: 0 0 5px; font-size: clamp(27px, 4vw, 40px); letter-spacing: -0.03em; }
+header p { margin: 0; color: #d9e9e1; font-size: 14px; }
+main { padding: 25px 0 48px; }
+.filters { display: grid; grid-template-columns: 1.7fr 0.85fr 1.1fr 1fr; gap: 13px; padding: 17px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+label { display: grid; gap: 7px; font-weight: 600; font-size: 13px; min-width: 0; }
+input, select, textarea, button { font: inherit; color: inherit; }
+input, select, textarea { width: 100%; min-width: 0; border: 1px solid #b8cbc1; border-radius: 7px; padding: 8px 10px; background: #fff; font-weight: 400; }
+button { cursor: pointer; background: #fff; border: 1px solid #a6c6b8; border-radius: 7px; padding: 6px 11px; color: var(--accent); }
+header button { background: transparent; color: #fff; border-color: #709b8d; }
+button:disabled { opacity: .45; cursor: default; }
+button:hover:not(:disabled) { background: #deede5; color: #123a33; }
+:focus-visible { outline: 2px solid #328876; outline-offset: 3px; }
+.toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin: 17px 0 10px; }
+.toolbar p { margin: 0; color: var(--muted); font-size: 14px; }
+.controls { display: flex; gap: 7px; }
+.bag { background: #fff; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 7px; }
+.bag[open] { border-color: #8cb3a5; }
+.bag > summary { display: grid; grid-template-columns: 156px minmax(0, 1fr) 20px; gap: 8px 16px; align-items: center; padding: 13px 15px; cursor: pointer; list-style: none; }
+.bag > summary::-webkit-details-marker { display: none; }
+.bag > summary::after { content: '›'; grid-column: 3; grid-row: 1; font-size: 24px; color: var(--accent); text-align: center; }
+.bag[open] > summary::after { transform: rotate(90deg); }
+.bag-time { align-self: start; }
+.bag-time strong, .bag-name { display: block; font-size: 14px; }
+.bag-time small { display: block; margin-top: 5px; }
+.bag-name, code { overflow-wrap: anywhere; }
+small, .muted { color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.chip { display: inline-block; padding: 2px 8px; font-size: 12px; border-radius: 5px; background: var(--soft); color: #245647; }
+.warning { color: #833813; background: #fff0e4; }
+.purpose { display: block; margin-top: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.body { padding: 15px 16px 18px; border-top: 1px solid var(--line); font-size: 14px; }
+.body p, .body ul { margin: 8px 0; }
+.body h2 { font-size: 14px; margin: 18px 0 7px; }
+.body a { color: var(--accent); overflow-wrap: anywhere; }
+.panel { background: #f4f7f4; padding: 10px 12px; border-radius: 7px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.row code { flex: 1 1 240px; }
+.offset { font-variant-numeric: tabular-nums; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 7px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+td:last-child { min-width: 70px; }
+details.topics { margin-top: 16px; }
+details.topics summary { cursor: pointer; font-weight: 600; }
+.empty { text-align: center; padding: 30px 12px; color: var(--muted); }
+#feedback { position: fixed; inset: auto 0 12px; width: fit-content; max-width: calc(100% - 24px); margin: auto; background: #123a33; color: #fff; border-radius: 8px; padding: 9px 13px; }
+#feedback:empty { display: none; }
+.merge { display:flex; align-items:center; color:var(--muted); font-weight:400; }
+.merge input { width:auto; accent-color:var(--accent); }
+.track { display:block; position:relative; height:6px; border-radius:3px; background:#e9eeeb; overflow:hidden; margin-top:9px; }
+.track span { position:absolute; top:0; height:100%; min-width:1px; }
+.legend { display:inline-block; width:8px; height:8px; margin-right:5px; border-radius:2px; vertical-align:2px; }
+.quick { display:flex; gap:7px; flex-wrap:wrap; margin-top:12px; }
+.quick button, .controls button { font-size:13px; }
+.quick button[aria-pressed=true] { color:white; background:var(--accent); border-color:var(--accent); }
+.hint { color:var(--muted); font-size:13px; line-height:1.7; margin:12px 0 0; }
+.bag-name { color:#516b62; font-weight:400; font-size:13px; margin-top:4px; }
+.headline { font-size:16px; line-height:1.5; overflow-wrap:anywhere; }
+.bag[open] .headline { color:var(--accent); }
+.bag > summary:hover { background:#f9fcfa; border-radius:10px; }
+.bag .body { overflow-wrap:anywhere; }
+.command-log { max-height:340px; overflow:auto; margin:6px 0 14px; }
+.command-log th { position:sticky; top:0; background:#f4f7f4; }
+.command-log button { white-space:nowrap; }
+.command-log td:first-child { min-width:96px; }
+.command-log td:nth-child(2) { min-width:130px; }
+.command-log td:last-child { min-width:106px; }
+.command-log .warning { background:#fff8ee; }
+.report { color:#175e75; background:#e5f2f7; }
+@media (max-width: 780px) {
+  .shell { width: calc(100% - 24px); }
+  .filters { grid-template-columns: 1fr 1fr; }
+  .filters label:first-child { grid-column: 1 / -1; }
+  .filters label:nth-child(3) { grid-column: 1 / -1; grid-row: 3; }
+  .bag > summary { grid-template-columns: 1fr 20px; }
+  .bag > summary::after { grid-column: 2; grid-row: 1 / 3; }
+  .bag-time { grid-column: 1; display: flex; gap: 10px; align-items: baseline; }
+  .bag-time small { margin: 0; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="shell">
+    <div><h1>实验 Bag 目录</h1><p id="catalog-info"></p></div>
+
+  </div>
+</header>
+<main class="shell">
+  <div class="filters" role="search">
+    <label>搜索<input id="query" type="search" placeholder="如 浅滩 爬行、任务号10、/raw_ins" autocomplete="off"></label>
+    <label>录制日期<select id="date"><option value="">全部日期</option></select></label>
+    <label>话题（有消息）<select id="topic"><option value="">全部话题</option></select></label>
+    <label>记录类型<select id="kind"><option value="">全部记录</option></select></label>
+  </div>
+  <div id="quick" class="quick" aria-label="常用筛选"></div>
+  <p class="hint">多个关键词用空格组合。色条按包内时间标出底盘指令，不能据此确认实际动作或实验目的。展开可查看时间段、报告摘要和话题。</p>
+  <div class="toolbar">
+    <label class="merge"><input type="checkbox" id="merge" checked>折叠内容相同的副本</label>
+    <p id="results" aria-live="polite"></p>
+    <div class="controls">
+      <button id="clear" type="button">清空筛选</button>
+      <button id="previous" type="button">上一页</button>
+      <button id="next" type="button">下一页</button>
+    </div>
+  </div>
+  <div id="list"></div>
+</main>
+<p role="status" id="feedback"></p>
+<script type="application/json" id="catalog-data">__CATALOG_DATA__</script>
+<script>
+'use strict';
+
+const catalog = JSON.parse(document.querySelector('#catalog-data').textContent);
+const query = document.querySelector('#query');
+const date = document.querySelector('#date');
+const topic = document.querySelector('#topic');
+const kind = document.querySelector('#kind');
+const merge = document.querySelector('#merge');
+const quick = document.querySelector('#quick');
+const list = document.querySelector('#list');
+const results = document.querySelector('#results');
+const previous = document.querySelector('#previous');
+const next = document.querySelector('#next');
+const feedback = document.querySelector('#feedback');
+const statusLabels = ['未知', '已接收', '执行中', '取消中', '成功', '已取消', '失败（中止）'];
+const pageSize = 30;
+let page = 0;
+let feedbackTimer;
+
+function el(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+
+function describeDuration(seconds) {
+  if (seconds === null) return '时长未知';
+  const rounded = Math.round(seconds);
+  const hours = Math.floor(rounded / 3600);
+  const minutes = Math.floor(rounded / 60) % 60;
+  return (hours ? hours + ' 小时 ' : '') + (minutes ? minutes + ' 分 ' : '') + rounded % 60 + ' 秒';
+}
+
+function copy(text) {
+  async function copyToClipboard() {
+    if (navigator.clipboard) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (error) {
+        // Local file origins can require the legacy clipboard fallback.
+      }
+    }
+    const active = document.activeElement;
+    const temporary = el('textarea');
+    temporary.value = text;
+    temporary.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+    document.body.append(temporary);
+    temporary.select();
+    try {
+      return document.execCommand('copy');
+    } finally {
+      temporary.remove();
+      active?.focus();
+    }
+  }
+  copyToClipboard().then(
+    success => showFeedback(success ? '已复制到剪贴板' : '复制失败，可手动选中命令'),
+    () => showFeedback('复制失败，可手动选中命令'),
+  );
+}
+
+function showFeedback(message) {
+  feedback.textContent = message;
+  clearTimeout(feedbackTimer);
+  feedbackTimer = setTimeout(() => { feedback.textContent = ''; }, 3200);
+}
+
+function copyButton(label, command) {
+  const button = el('button', label);
+  button.type = 'button';
+  button.addEventListener('click', () => copy(command));
+  return button;
+}
+
+function table(headers) {
+  const wrapper = el('div', undefined, 'table-wrap');
+  const element = el('table');
+  const heading = element.createTHead().insertRow();
+  headers.forEach(label => heading.append(el('th', label)));
+  const body = element.createTBody();
+  wrapper.append(element);
+  return {wrapper, body};
+}
+
+function seenRunning(task) {
+  return task.changes.some(([, state]) => state === 2);
+}
+
+function commandTable(bag) {
+  const {wrapper, body} = table(['记录内容', '包内起止（秒）', '消息数']);
+  wrapper.classList.add('command-log');
+  function addRow(event, child = false) {
+    const row = body.insertRow();
+    const label = row.insertCell();
+    label.textContent = (child ? '↳ ' : '') + event.label;
+    if (child) row.className = 'muted';
+    label.title = event.source + ' · ' + (event.value === 'ascent' ? 'emergency_ascent=true' : event.value);
+    if (event.value === 'ascent') row.className = 'warning';
+    row.insertCell().textContent = '+' + event.start.toFixed(3) + ' ～ ' + event.end.toFixed(3);
+    row.insertCell().textContent = event.count.toLocaleString('zh-CN');
+    return row;
+  }
+  for (const stage of bag.stages) {
+    const row = addRow(stage);
+    if (stage.parts.length < 2) continue;
+    const toggle = el('button', '▸ ' + stage.parts.length + ' 段');
+    toggle.setAttribute('aria-expanded', 'false');
+    row.cells[0].append(el('br'), toggle);
+    const children = [];
+    toggle.onclick = () => {
+      if (!children.length) {
+        let prev = row;
+        for (const idx of stage.parts) {
+          const child = addRow(bag.events[idx], true);
+          prev.after(child);
+          prev = child;
+          children.push(child);
+        }
+      }
+      const open = toggle.getAttribute('aria-expanded') !== 'true';
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.textContent = (open ? '▾ ' : '▸ ') + children.length + ' 段';
+      for (const child of children) child.hidden = !open;
+    };
+  }
+  return wrapper;
+}
+
+function taskTable(bag) {
+  const {wrapper, body} = table(['任务', '包内观察（相对录制起点）', '结果']);
+  for (const task of bag.tasks) {
+    const row = body.insertRow();
+    row.insertCell().append(el('strong', task.action), el('br'), el('small', task.uuid.slice(0, 8)));
+    row.cells[0].title = task.uuid;
+    const events = row.insertCell();
+    for (const [seconds, state] of task.changes) {
+      events.append(el('div', '+' + seconds.toFixed(3) + ' 秒 · ' + (statusLabels[state] || '状态 ' + state), 'offset'));
+    }
+    const lastStatus = task.changes[task.changes.length - 1][1];
+    const result = row.insertCell();
+    result.textContent = [4, 5, 6].includes(lastStatus) ? statusLabels[lastStatus] : '未观察到结束';
+    if (task.changes[0][1] !== 1) result.append(el('br'), el('small', '未观察到接收'));
+    if (!seenRunning(task)) result.append(el('br'), el('small', '未见执行过程'));
+  }
+  return wrapper;
+}
+
+function pathFor(key) {
+  return key === '.' ? catalog.root : catalog.root.replace(/\/$/, '') + '/' + key;
+}
+
+function bagBody(bag) {
+  const body = el('div', undefined, 'body');
+  const location = el('div', undefined, 'row');
+  location.append(el('code', bag.path), copyButton('复制目录路径', bag.path));
+  body.append(location);
+  for (const key of bag.copies || []) {
+    const path = pathFor(key);
+    const other = el('div', undefined, 'row');
+    other.append(el('small','相同副本'), el('code',path),copyButton('复制副本路径',path));
+    body.append(other);
+  }
+  if (bag.playback_error) body.append(el('p', 'AutoViz 不可回放 · ' + bag.playback_error, 'panel warning'));
+  if (bag.issues.length) {
+    for (const issue of bag.issues) body.append(el('p', issue, 'panel warning'));
+  }
+  if (bag.issues.length && !bag.metadata && bag.topics.length)
+    body.append(el('p', '以下信息由 db3 只读统计。', 'muted'));
+  if (bag.signal_error) body.append(el('p', bag.signal_error, 'panel warning'));
+  if (bag.events.length) {
+    body.append(el('h2', '指令时间线'),
+      el('small', '来自 /chassis_command 和 /task_params。任务号表示自主使能请求。点段数查看原始片段，首末时间之间可能有停顿。'),
+      commandTable(bag));
+  }
+
+
+  if (bag.reports.length) {
+    body.append(el('h2', '关联报告'));
+    const reports = el('ul');
+    for (const report of bag.reports) {
+      const link = el('strong', report.title);
+      const item = el('li');
+      item.append(link);
+      if (report.excerpt) item.append(el('div', report.excerpt, 'muted'));
+      reports.append(item);
+    }
+    body.append(reports);
+  }
+
+  const actions = el('details', undefined, 'topics');
+  actions.append(el('summary', 'Action 状态（' + bag.running.length + ' 个观察到执行中，' +
+    (bag.tasks.length - bag.running.length) + ' 个未见执行过程）'));
+  if (bag.tasks.length) {
+    actions.append(el('p', '同一实验可有多个 Goal。未见执行过程的状态可能来自录制前的任务。', 'muted'), taskTable(bag));
+  } else actions.append(el('p', bag.task_note, 'muted'));
+  body.append(actions);
+
+  if (bag.note) body.append(el('p',bag.note));
+  const topics = el('details', undefined, 'topics');
+  topics.append(el('summary', '话题（' + bag.activeTopics.size + ' 个有消息，共 ' + bag.topics.length + ' 个）'));
+  if (bag.topics.length) {
+    const {wrapper, body: rows} = table(['话题', '消息类型', '消息数']);
+    for (const value of bag.topics) {
+      const row = rows.insertRow();
+      row.insertCell().append(el('code', value.name));
+      row.insertCell().append(el('code', value.type));
+      row.insertCell().textContent = value.count.toLocaleString('zh-CN');
+    }
+    topics.append(wrapper);
+  } else {
+    topics.append(el('p', bag.metadata ? '元数据中没有话题' : '话题信息不可用', 'muted'));
+  }
+  body.append(topics);
+  return body;
+}
+
+function color(value) {
+  return ({1:'#3869ab',2:'#9462af',3:'#82604a',4:'#207b69',6:'#2969aa',7:'#347552',
+    8:'#3869ab',10:'#bc7620',11:'#b25838',ascent:'#c33936'})[value] || '#677679';
+}
+
+function bagCard(bag) {
+  const card = el('details', undefined, 'bag');
+  const summary = el('summary');
+  const time = el('span', undefined, 'bag-time');
+  const clock = bag.start ? bag.start.slice(0, 19).replace('T', ' ') : (bag.date || '日期未知');
+  time.append(el('strong', clock), el('small', describeDuration(bag.duration)));
+  const info = el('span');
+  const headline = (bag.signal_error ? '指令提取失败' :
+    !bag.topics.length ? '暂无可读摘要' :
+    [...bag.activeTopics].every(name => ['/parameter_events','/rosout'].includes(name)) ? '日志与参数事件' :
+    (bag.categories.filter(label => label !== '运动任务').join(' · ') || '话题记录') + '（未见有效底盘指令）');
+  const title = el('strong', undefined, 'headline');
+  const commands = bag.events.filter(e => e.source === '/chassis_command');
+  if (commands.length) {
+    const track = el('span', undefined, 'track');
+    track.setAttribute('aria-hidden','true');
+    const drawn = new Set();
+    for (const event of commands) {
+      if (!drawn.has(event.label)) {
+        const dot = el('span', undefined, 'legend');
+        dot.style.background = color(event.value);
+        if (drawn.size) title.append('　');
+        title.append(dot, event.label);
+        drawn.add(event.label);
+      }
+      const segment = el('span');
+      segment.style.background = color(event.value);
+      segment.style.left = Math.max(0, event.start / (bag.duration || 1) * 100) + '%';
+      segment.style.width = (event.end - event.start) / (bag.duration || 1) * 100 + '%';
+      segment.title = event.label + ' · +' + event.start + ' ～ ' + event.end + ' 秒';
+      track.append(segment);
+    }
+    info.append(title, track);
+  } else info.append(el('strong', headline, 'headline'));
+  info.append(el('span', bag.duplicate ? bag.key : bag.name, 'bag-name'));
+  const tags = el('span', undefined, 'chips');
+  for (const id of bag.requests) tags.append(el('span', id, 'chip'));
+  if (bag.running.length) tags.append(el('span', bag.running.length + ' 个 Goal 有执行记录', 'chip'));
+  if (bag.aborted) tags.append(el('span', bag.aborted + ' 个中止', 'chip warning'));
+  if (bag.tasks.length && !bag.running.length) tags.append(el('span', 'Action 未见执行过程', 'chip'));
+  for (const category of bag.categories.filter(tag => ['相机','磁场','声呐','目标检测','DVL'].includes(tag)))
+    tags.append(el('span', category, 'chip'));
+  if (bag.activeTopics.size) tags.append(el('span', bag.activeTopics.size + ' 个话题', 'chip'));
+  if (bag.duplicate) tags.append(el('span', bag.group ? '有相同副本' : '同名多路径', 'chip warning'));
+  if (bag.playback_error) tags.append(el('span', 'AutoViz 不可回放', 'chip warning'));
+  if (bag.issues.length) tags.append(el('span', bag.issues.join(' · '), 'chip warning'));
+  else if (bag.task_note.startsWith('任务状态提取失败')) tags.append(el('span', '任务状态提取失败', 'chip warning'));
+  if (bag.reports.length) tags.append(el('span', '有报告', 'chip report'));
+  info.append(tags);
+  if (bag.note) info.append(el('span', '备注 · ' + bag.note, 'purpose'));
+  if (bag.reports.length) info.append(el('span', '报告 · ' + (bag.reports[0].excerpt || bag.reports[0].title), 'purpose'));
+  summary.append(time, info);
+  card.append(summary);
+  card.addEventListener('toggle', () => {
+    if (card.open && card.childElementCount === 1) card.append(bagBody(bag));
+  });
+  return card;
+}
+
+function render() {
+  for (const button of quick.children) button.setAttribute('aria-pressed', String(kind.value === button.value));
+  const terms = query.value.toLowerCase().replace(/任务号\s*(\d+)/g, '任务号$1').trim().split(/\s+/).filter(Boolean);
+  const seen = new Set();
+  const filtered = catalog.bags.filter(bag =>
+    (!date.value || date.value === bag.date) &&
+    (!topic.value || bag.activeTopics.has(topic.value)) &&
+    (!kind.value || bag.filters.has(kind.value)) &&
+    terms.every(term => /^任务号\d+$/.test(term) ? bag.requests.includes('任务号 ' + term.slice(3)) : /^task_id=\d+$/.test(term) ? bag.requests.includes('任务号 ' + term.slice(8)) : bag.search.includes(term)),
+  ).filter(bag => {
+    if (!merge.checked || !bag.group) return true;
+    if (seen.has(bag.group)) return false;
+    seen.add(bag.group);
+    return true;
+  });
+  const pages = Math.ceil(filtered.length / pageSize);
+  const visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
+  const pageLabel = pages > 1 ? ' · 第 ' + (page + 1) + ' / ' + pages + ' 页' : '';
+  results.textContent = '找到 ' + filtered.length + ' 个 bag' + pageLabel;
+  previous.disabled = page === 0;
+  next.disabled = page + 1 >= pages;
+  list.replaceChildren(...visible.map(bagCard));
+  if (!visible.length) list.append(el('p', '没有符合条件的 bag。', 'empty'));
+}
+
+const names = new Map();
+for (const bag of catalog.bags) names.set(bag.name, (names.get(bag.name) || 0) + 1);
+const counts = new Map();
+for (const bag of catalog.bags) {
+  bag.path = pathFor(bag.key);
+  bag.duplicate = names.get(bag.name) > 1;
+  const active = bag.topics.filter(value => value.count > 0);
+  bag.activeTopics = new Set(active.map(value => value.name));
+  const labels = source => [...new Set(bag.events.filter(e => e.source === source).map(e => e.label))];
+  bag.modes = labels('/chassis_command');
+  bag.requests = labels('/task_params');
+  bag.running = bag.tasks.filter(seenRunning);
+  const results = bag.running.map(t => statusLabels[t.changes.at(-1)[1]]);
+  bag.aborted = results.filter(status => status === statusLabels[6]).length;
+  bag.filters = new Set([...bag.modes, ...bag.requests]);
+  if (bag.reports.length) bag.filters.add('有报告');
+  if (bag.issues.length) bag.filters.add('文件异常');
+  if (bag.duplicate) bag.filters.add('同名多路径');
+  if (bag.aborted) bag.filters.add('Action 中止');
+  if (results.includes(statusLabels[5])) bag.filters.add('Action 取消');
+  if (bag.modes.some(mode => mode.includes('中心转向'))) bag.filters.add('中心转向');
+  if (!bag.modes.length && !bag.signal_error && bag.topics.length) bag.filters.add('未见有效底盘指令');
+  for (const category of ['声呐','相机','磁场','目标检测','DVL'])
+    if (bag.categories.includes(category)) bag.filters.add(category);
+
+  bag.search = [bag.name, bag.key, bag.playback_error, bag.playback_error || bag.issues.length ? 'AutoViz 不可回放' : '', bag.start, bag.date, bag.note, ...bag.categories, ...bag.activeTopics,
+                ...active.map(t => t.type), ...bag.filters, ...bag.issues, ...results,
+                ...bag.running.map(t => t.action + ' Action ' + t.uuid),
+                ...bag.requests.map(id => 'task_id=' + id.slice(4)),
+                bag.modes.includes('紧急上浮') ? '应急上浮' : '',
+                bag.filters.has('中心转向') ? '原地转向' : '',
+                bag.categories.includes('声呐') ? '声纳' : '',
+                ...bag.reports.flatMap(report => [report.title, report.excerpt])].join(' ').toLowerCase();
+}
+function setupChoices() {
+  const selected = kind.value;
+  kind.options.length = 1;
+  quick.replaceChildren();
+  counts.clear();
+  const seen = new Set();
+  for (const bag of catalog.bags) {
+    if (merge.checked && bag.group && seen.has(bag.group)) continue;
+    seen.add(bag.group);
+    for (const label of bag.filters) counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  for (const [label, count] of [...counts].sort((a,b) => b[1]-a[1]))
+    kind.add(new Option(label + ' (' + count + ')', label));
+  for (const label of ['定深航行','自主爬行','着底','中心转向','紧急上浮','Action 中止','声呐','有报告','文件异常']) {
+    if (!counts.has(label)) continue;
+    const button = el('button', label + ' ' + counts.get(label));
+    button.value = label;
+    button.addEventListener('click', () => {kind.value = kind.value === label ? '' : label; page = 0; render();});
+    quick.append(button);
+  }
+  kind.value = selected;
+}
+setupChoices();
+merge.addEventListener('change', () => {setupChoices(); page = 0; render();});
+document.querySelector('#clear').addEventListener('click', () => {
+  query.value = date.value = topic.value = kind.value = '';
+  page = 0;
+  render();
+});
+const dates = new Set(catalog.bags.map(bag => bag.date).filter(Boolean));
+for (const day of dates) date.add(new Option(day, day));
+const topics = new Set(catalog.bags.flatMap(bag => [...bag.activeTopics]));
+for (const name of [...topics].sort()) topic.add(new Option(name, name));
+
+for (const [control, event] of [[query, 'input'], [date, 'change'], [topic, 'change'], [kind, 'change']]) {
+  control.addEventListener(event, () => { page = 0; render(); });
+}
+previous.addEventListener('click', () => { page--; render(); });
+next.addEventListener('click', () => { page++; render(); });
+
+const issues = catalog.bags.filter(bag => bag.issues.length).length;
+document.querySelector('#catalog-info').textContent = catalog.bags.length + ' 个目录 · ' + names.size + ' 个不同包名 · ' + issues +
+  ' 个文件异常 · 更新于 ' + catalog.updated + '（北京时间）';
+render();
+</script>
+</body>
+</html>

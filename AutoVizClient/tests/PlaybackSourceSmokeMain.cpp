@@ -9,8 +9,9 @@
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
-    if (app.arguments().size() != 2) {
-        QTextStream(stderr) << "usage: AutoVizPlaybackSourceSmoke BAG_DIR\n";
+    const bool verifyOnly = app.arguments().size() == 3 && app.arguments().last() == "--verify";
+    if (!verifyOnly && app.arguments().size() != 2) {
+        QTextStream(stderr) << "usage: AutoVizPlaybackSourceSmoke BAG_DIR [--verify]\n";
         return 2;
     }
 
@@ -32,7 +33,7 @@ int main(int argc, char** argv)
     };
 
     timeout.setSingleShot(true);
-    timeout.setInterval(120000);
+    timeout.setInterval(verifyOnly ? 600000 : 120000);
     QObject::connect(&timeout, &QTimer::timeout, &app, [&] {
         QTextStream(stderr) << "timeout\n";
         app.exit(1);
@@ -51,6 +52,7 @@ int main(int argc, char** argv)
                          bagInfo = info;
                          QTextStream(stdout) << info.name << ": validated, "
                                              << info.channels.size() << " channels\n";
+                         if (verifyOnly) { app.exit(0); return; }
                          centerTurnScenario = info.name == QStringLiteral("rosbag2_2026_08_17-03_18_59");
                          if (centerTurnScenario) {
                              phase = Phase::CenterSeek;

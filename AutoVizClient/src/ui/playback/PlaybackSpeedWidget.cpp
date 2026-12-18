@@ -8,10 +8,17 @@
 #include <QDoubleSpinBox>
 #include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QSlider>
+#include <QStyle>
+#include <QVBoxLayout>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSignalBlocker>
 #include <QVariantAnimation>
+#include <QToolButton>
+
+#include "core/playback/RosbagPlaybackTypes.h"
 
 #include "ui/theme/UiScaleManager.h"
 #include "ui/theme/UiThemeManager.h"
@@ -51,6 +58,130 @@ QString spinBoxStyle(const theme::ThemePalette& palette)
         .arg(palette.accent.blue())
         .arg(palette.dark ? 145 : 120);
 }
+
+// A track click picks a time directly, instead of moving one page. Tracking is
+// disabled so only releasing the mouse performs the potentially expensive seek.
+class TimelineSlider final : public QSlider {
+public:
+    explicit TimelineSlider(QWidget* parent) : QSlider(Qt::Horizontal, parent)
+    {
+        setObjectName("playbackProgress");
+        setAccessibleName(tr("回放进度"));
+        setToolTip(tr("点击或拖动定位"));
+        setCursor(Qt::PointingHandCursor);
+        setTracking(false);
+        setRange(0, 1000000);
+        setFixedHeight(qRound(scaled(20)));
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() != Qt::LeftButton) return;
+        setSliderDown(true);
+        moveTo(event);
+    }
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (isSliderDown()) moveTo(event);
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (!isSliderDown() || event->button() != Qt::LeftButton) return;
+        moveTo(event);
+        setSliderDown(false);
+    }
+
+private:
+    void moveTo(QMouseEvent* event)
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        const int x = qRound(event->position().x());
+#else
+        const int x = event->pos().x();
+#endif
+        const int radius = qRound(scaled(6));
+        setSliderPosition(QStyle::sliderValueFromPosition(minimum(), maximum(),
+                          x - radius, qMax(1, width() - 2 * radius)));
+        event->accept();
+    }
+};
+
+constexpr int kSkipSeconds = 15;
+enum class TransportIcon { Restart, Backward, Pause, Play, Forward };
+
+// Draw on a logical grid so the arrows and digits stay legible on high-DPI screens.
+class TransportButton final : public QToolButton {
+public:
+    TransportButton(TransportIcon icon, const QString& name, const QString& hint, QWidget* parent)
+        : QToolButton(parent), m_icon(icon)
+    {
+        setObjectName(name);
+        setToolTip(hint);
+        setAccessibleName(hint);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::StrongFocus);
+        const int side = qRound(scaled(34));
+        setFixedSize(side, side);
+        setAutoRaise(true);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        const theme::ThemePalette colors = theme::UiThemeManager::instance().effectivePalette();
+        const bool primary = m_icon == TransportIcon::Pause;
+        const TransportIcon icon = primary && isChecked() ? TransportIcon::Play : m_icon;
+        const bool hovered = isEnabled() && underMouse();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.scale(width() / 34.0, height() / 34.0);
+        if (!isEnabled()) painter.setOpacity(0.40);
+        QColor background = primary ? colors.accent : colors.selection;
+        if (isDown()) background = background.darker(120);
+        else if (hovered && primary) background = background.lighter(110);
+        else if (!primary && !hovered) background = Qt::transparent;
+        painter.setPen(hasFocus() ? QPen(colors.text, 1.2) : QPen(Qt::NoPen));
+        painter.setBrush(background);
+        painter.drawEllipse(QRectF(1, 1, 32, 32));
+
+        const QColor ink = primary ? (colors.dark ? QColor("#102132") : QColor(Qt::white)) : colors.text;
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(ink);
+        if (icon == TransportIcon::Pause) {
+            painter.drawRoundedRect(QRectF(11, 10, 4, 14), 1, 1);
+            painter.drawRoundedRect(QRectF(19, 10, 4, 14), 1, 1);
+            return;
+        }
+        if (icon == TransportIcon::Play) {
+            painter.drawPolygon(QPolygonF() << QPointF(12, 9) << QPointF(25, 17) << QPointF(12, 25));
+            return;
+        }
+        painter.save();
+        if (icon == TransportIcon::Forward) {
+            painter.translate(34, 0);
+            painter.scale(-1, 1);
+        }
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawArc(QRectF(6.5, 8, 21, 21), -210 * 16, 300 * 16);
+        painter.drawPolyline(QPolygonF() << QPointF(20, 4) << QPointF(16, 8) << QPointF(20, 12));
+        painter.restore();
+        if (icon == TransportIcon::Restart) {
+            painter.drawPolygon(QPolygonF() << QPointF(14, 13.5) << QPointF(22, 18.5) << QPointF(14, 23.5));
+        } else {
+            QFont digits = font();
+            digits.setPixelSize(11);
+            digits.setBold(true);
+            painter.setFont(digits);
+            painter.setPen(ink);
+            painter.drawText(QRectF(6, 9, 22, 20), Qt::AlignCenter, QString::number(kSkipSeconds));
+        }
+    }
+
+private:
+    const TransportIcon m_icon;
+};
 }  // namespace
 
 PillRateSlider::PillRateSlider(QWidget* parent)
@@ -94,7 +225,7 @@ QSize PillRateSlider::sizeHint() const
 
 QSize PillRateSlider::minimumSizeHint() const
 {
-    return sizeHint();
+    return {qRound(scaled(82)), sizeHint().height()};
 }
 
 void PillRateSlider::paintEvent(QPaintEvent*)
@@ -294,20 +425,42 @@ PlaybackSpeedWidget::PlaybackSpeedWidget(QWidget* parent)
     : QFrame(parent)
 {
     setObjectName(QStringLiteral("playbackSpeedOverlay"));
-    setAccessibleName(tr("播放速度"));
-    setToolTip(tr("播放速度"));
-    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    setAccessibleName(tr("回放控制"));
     setFrameShape(QFrame::NoFrame);
-    setFixedSize(sizeHint());
-    setMaximumSize(sizeHint());
 
-    const auto& scale = theme::UiScaleManager::instance();
-    auto* row = new QHBoxLayout(this);
-    row->setContentsMargins(scale.scaled(11), scale.scaled(6), scale.scaled(12), scale.scaled(6));
-    row->setSpacing(scale.scaled(11));
+    const theme::UiScaleManager& scale = theme::UiScaleManager::instance();
+    QVBoxLayout* panel = new QVBoxLayout(this);
+    panel->setContentsMargins(scale.scaled(14), scale.scaled(7), scale.scaled(14), scale.scaled(9));
+    panel->setSpacing(0);
+    QHBoxLayout* speed = new QHBoxLayout;
+    speed->setSpacing(scale.scaled(6));
+    panel->addLayout(speed);
+    panel->addSpacing(scale.scaled(4));
+    QHBoxLayout* buttons = new QHBoxLayout;
+    buttons->setSpacing(0);
+    panel->addLayout(buttons);
+    panel->addSpacing(scale.scaled(4));
+
+    QToolButton* restart = new TransportButton(TransportIcon::Restart, "playbackRestart",
+                                               tr("重新播放"), this);
+    QToolButton* back = new TransportButton(TransportIcon::Backward, "playbackBack",
+                                            tr("后退 %1 秒").arg(kSkipSeconds), this);
+    m_pause = new TransportButton(TransportIcon::Pause, "playbackPause", tr("暂停"), this);
+    m_pause->setCheckable(true);
+    m_forward = new TransportButton(TransportIcon::Forward, "playbackForward",
+                                    tr("前进 %1 秒").arg(kSkipSeconds), this);
+    buttons->addStretch(1);
+    for (QToolButton* button : {restart, back, m_pause, m_forward}) {
+        buttons->addWidget(button);
+        buttons->addStretch(button == m_forward ? 1 : 2);
+    }
+    connect(restart, &QToolButton::clicked, this, &PlaybackSpeedWidget::restartRequested);
+    connect(back, &QToolButton::clicked, this, [this] { emit skipRequested(-kSkipSeconds); });
+    connect(m_forward, &QToolButton::clicked, this, [this] { emit skipRequested(kSkipSeconds); });
+    connect(m_pause, &QToolButton::clicked, this, &PlaybackSpeedWidget::pauseRequested);
 
     m_slider = new PillRateSlider(this);
-    m_slider->setFixedSize(m_slider->sizeHint());
+    m_slider->setToolTip(tr("播放速度"));
 
     m_spin = new QDoubleSpinBox(this);
     m_spin->setObjectName(QStringLiteral("playbackRateSpin"));
@@ -320,11 +473,33 @@ PlaybackSpeedWidget::PlaybackSpeedWidget(QWidget* parent)
     m_spin->setAlignment(Qt::AlignCenter);
     m_spin->setFixedSize(scale.scaled(62), scale.scaled(28));
     m_spin->setFont(scale.font(scale.fontSizeNormal(), QFont::DemiBold));
-    m_spin->setStyleSheet(spinBoxStyle(theme::UiThemeManager::instance().effectivePalette()));
     m_spin->setToolTip(tr("可输入 0.10× 到 8.00×"));
 
-    row->addWidget(m_slider);
-    row->addWidget(m_spin);
+    speed->addWidget(m_slider, 1);
+    speed->addWidget(m_spin);
+
+    m_progress = new TimelineSlider(this);
+    panel->addWidget(m_progress);
+    QHBoxLayout* times = new QHBoxLayout;
+    m_elapsed = new QLabel("00:00", this);
+    m_elapsed->setObjectName("playbackElapsed");
+    m_elapsed->setAccessibleName(tr("当前位置"));
+    m_total = new QLabel("00:00", this);
+    m_total->setObjectName("playbackDuration");
+    m_total->setAccessibleName(tr("总时长"));
+    m_elapsed->setFont(scale.font(scale.fontSizeSmall(), QFont::DemiBold));
+    m_total->setFont(scale.font(scale.fontSizeSmall()));
+    times->addWidget(m_elapsed);
+    times->addStretch();
+    times->addWidget(m_total);
+    panel->addLayout(times);
+    applyTheme(theme::UiThemeManager::instance().effectivePalette());
+    connect(m_progress, &QSlider::sliderMoved, this, [this](int value) {
+        m_elapsed->setText(autoviz::playback::playbackClockText(timeAt(value)));
+    });
+    connect(m_progress, &QSlider::valueChanged, this, [this](int value) {
+        if (m_durationNs > 0) emit seekRequested(timeAt(value));
+    });
 
     connect(m_slider, &PillRateSlider::indexChanged, this, [this](int index) {
         const double rate = kRates[static_cast<std::size_t>(index)];
@@ -342,15 +517,69 @@ PlaybackSpeedWidget::PlaybackSpeedWidget(QWidget* parent)
             });
 }
 
+qint64 PlaybackSpeedWidget::timeAt(int value) const
+{
+    if (value == m_progress->maximum()) return m_durationNs;
+    return qRound64(m_durationNs * (double(value) / m_progress->maximum()));
+}
+
+void PlaybackSpeedWidget::setPosition(qint64 positionNs, qint64 durationNs)
+{
+    if (m_progress->isSliderDown()) return;
+    const QSignalBlocker blocker(m_progress);
+    if (m_durationNs != durationNs) {
+        m_durationNs = durationNs;
+        m_total->setText(autoviz::playback::playbackClockText(durationNs));
+    }
+    m_progress->setEnabled(durationNs > 0);
+    m_progress->setValue(durationNs > 0 ? qRound(double(positionNs) / durationNs * m_progress->maximum()) : 0);
+    m_elapsed->setText(autoviz::playback::playbackClockText(positionNs));
+}
+
+void PlaybackSpeedWidget::setPlaybackState(autoviz::playback::PlaybackState state)
+{
+    using autoviz::playback::PlaybackState;
+    if (state == PlaybackState::Validating || state == PlaybackState::Empty
+        || state == PlaybackState::Error || state == PlaybackState::Stopped) {
+        const QSignalBlocker blocker(m_progress);
+        m_progress->setSliderDown(false);
+        setPosition(0, 0);
+    }
+    const bool paused = state == PlaybackState::Paused;
+    const bool completed = state == PlaybackState::Completed;
+    m_pause->setChecked(paused);
+    m_pause->setEnabled(!completed);
+    m_forward->setEnabled(!completed);
+    const QString hint = completed ? tr("播放已结束") : paused ? tr("继续播放") : tr("暂停");
+    m_pause->setToolTip(hint);
+    m_pause->setAccessibleName(hint);
+}
+
+void PlaybackSpeedWidget::applyTheme(const theme::ThemePalette& palette)
+{
+    m_spin->setStyleSheet(spinBoxStyle(palette));
+    m_elapsed->setStyleSheet(QStringLiteral("color: %1").arg(palette.accent.name()));
+    m_total->setStyleSheet(QStringLiteral("color: %1").arg(palette.mutedText.name()));
+    m_progress->setStyleSheet(QStringLiteral(
+        "QSlider { background: transparent; }"
+        "QSlider::groove:horizontal { height: %1px; border-radius: %2px; background: %3; }"
+        "QSlider::sub-page:horizontal { border-radius: %2px; background: %4; }"
+        "QSlider::handle:horizontal { width: %5px; margin: -%6px 0; border-radius: %7px; background: %4; }"
+        "QSlider::handle:horizontal:hover { background: %8; }")
+        .arg(scaled(4)).arg(scaled(2)).arg(palette.dark ? "#424247" : "#DCE3EA")
+        .arg(palette.accent.name()).arg(scaled(12)).arg(scaled(4)).arg(scaled(6))
+        .arg(palette.accent.darker(120).name()));
+    update();
+}
+
 QSize PlaybackSpeedWidget::sizeHint() const
 {
-    return {theme::UiScaleManager::instance().scaled(329),
-            theme::UiScaleManager::instance().scaled(48)};
+    return {qRound(scaled(276)), layout()->sizeHint().height()};
 }
 
 QSize PlaybackSpeedWidget::minimumSizeHint() const
 {
-    return sizeHint();
+    return layout()->minimumSize().expandedTo(QSize(qRound(scaled(212)), 0));
 }
 
 void PlaybackSpeedWidget::paintEvent(QPaintEvent* event)

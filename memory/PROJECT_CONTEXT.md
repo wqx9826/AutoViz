@@ -8,7 +8,7 @@ AutoViz 是 C++/Qt 规划控制可视化调试工具。当前 Adapter 对接 rob
 | 工程 | 依赖 | 职责 |
 | --- | --- | --- |
 | AutoVizProto | C++17、protobuf | v2 schema、FrameCodec、协议 GTest、SDK |
-| AutoVizClient | C++17、Qt6（Windows）/ Qt5（Linux）、AutoVizProto | TCP、内部模型、DataManager、XY/T-Z/UI |
+| AutoVizClient | C/C++17、Qt6（Windows）/ Qt5（Linux）、AutoVizProto、内置 libyaml 与 zstd 解码器 | TCP、本地回放与导出、内部模型、DataManager、XY/T-Z/UI |
 | AutoVizServer | ROS2 Humble、custom_msgs、Boost.Asio、AutoVizProto | robot_ws Adapter、缓存、完整快照 Server |
 
 Windows 开发基线统一为 Qt 6.10、Qt Kit 自带 MinGW 13.1 和同工具链编译的 protobuf 35.1
@@ -77,8 +77,9 @@ Client 菜单中，“主视图显示管理”属于视图操作；“文件”�
 深色外观切换，避免 Qt5 全局 QSS 换肤造成局部颜色不一致。连接地址和主视图可见项由 Qt 用户设置保存，不作为
 项目配置文件编辑入口。
 
-菜单栏“回放数据”提供 ROS-free 的 robot_ws DB3 回放。窗口完成全量预检、播放/暂停/停止、
-进度跳转；主视图右上角提供 0.1×～8× 分档与连续倍率输入。本地回放和远程 Server 数据源
+菜单栏“回放数据”提供实验目录和 ROS-free 的 robot_ws DB3 回放。单击预览，双击从头播放，点阶段或片段定位。阶段导航位于右上角回放面板下方，默认收起。首次打开可选择实验文件夹或直接播放单个包。选中实验后可从头播放或导出 CSV。默认导出 10 Hz 分析总表，经纬度留空。可另选 1 Hz、100 Hz 或按话题导出明细。总表支持整包、主要阶段或仅任务运行时段。普通包和 zstd 文件压缩包共用预检。Linux 和 Windows 共用 Qt/C++ 递归检索、SQLite 增量缓存和内置 YAML、zstd 组件。首次选择任意目录，后续自动记忆。支持导出独立 HTML，运行无需外部索引脚本。
+窗口完成全量预检、播放/暂停/停止、
+进度跳转；主视图右上角从上到下依次为 0.1×～8× 倍速调节、四个回放图标和带时间的可拖动进度条。本地回放和远程 Server 数据源
 互斥，所有控件沿用当前浅色主题与 UI 缩放。
 
 Client 图标保存在 `AutoVizClient/assets/autoviz_icon.png`，是透明 RGBA PNG，通过 Qt resource

@@ -3,6 +3,54 @@
 AutoVizClient 是纯 Qt 桌面程序：可通过 TCP 连接 AutoVizServer，也可直接回放 robot_ws 的
 ROS2 Humble SQLite3 bag。运行 Client 不需要 ROS2。
 
+## 实验目录与回放
+
+1. 从发布包运行 Linux 的 `bin/AutoViz` 或 Windows 的 `bin/AutoViz.exe`。打开“回放数据 → 选择实验文件夹”，选择包含实验的任意目录，也可直接选择一个包。可按日期、阶段、任务号、包名、话题、备注和报告搜索。单击列表项查看右侧阶段及详情，浏览不会断开远程连接。
+2. 选中实验后，点右侧“从头播放”或“导出 CSV”。双击列表项也能从头播放。点箭头展开原始片段，单击阶段或片段从首帧播放。回放前执行完整预检，大包可能需要等待，可取消。开始加载时切换为本地输入。
+3. 右上角回放面板下方的“实验阶段”默认收起，显示当前指令或阶段总数。单击展开或收起，点阶段名或原始片段跳转。再次选择“回放数据”可切包、拖进度、暂停或停止。观察到指令并不能证明实验已完成。
+4. 主视图右上角的回放面板分三行。顶部调节倍速，中间四个图标依次为重新播放、后退 15 秒、暂停或继续、前进 15 秒，悬停显示提示。底部显示进度条、当前时间和总时长。
+5. 单击进度条可直接定位，拖动时预览时间，松开后一次跳转。播放中跳转后继续，暂停中跳转后仍暂停。播放结束后可拖回任意位置查看对应帧。重播从包头开始，保留倍速。
+
+### 检索、索引和导出
+
+- 第一次使用时选择目录。以后打开“回放数据”会自动增量扫描上次选择的位置。窗口已打开时，点“更多 → 重新扫描文件夹”即可发现新增、改动、移动或删除的包。未选择目录时不会自动搜索主目录或磁盘。
+- 根目录本身和各级子目录都会检查。可使用中文和空格，无需日期层级或 `rosbag2_*` 目录名。包内需保留 `metadata.yaml` 及其列出的分卷文件，文件名要与清单一致。扫描跳过符号链接和 Windows 目录联接。重名包按相对路径区分，可在“更多”中取消“折叠内容相同的副本”查看相同内容的所有路径。
+- 首次扫描会读取指令和任务消息，压缩包要逐卷解压。扫描在后台执行，按批显示结果。目录不可用时保留历史索引，重新连接后刷新。无需 ROS 2、Python、外部 zstd 命令、预生成索引或相邻的分析目录。
+- 索引由 Qt 保存到当前用户的 `AppLocalDataLocation/catalog.sqlite`，Linux 通常位于 `~/.local/share/AutoViz/AutoViz/`，Windows 通常位于 `%LOCALAPPDATA%\AutoViz\AutoViz\`。扫描只读访问源包。可用“更多 → 导出目录网页”另存独立 HTML，默认建议放在所选根目录；只读介质可另选路径。网页是导出时的快照，更新需再次导出。若根目录已有 `实验Bag目录.html`，仅为相对路径和起始时间相符的记录补充备注、报告标题和摘要。
+- 回放支持 ROS 2 Humble metadata v5、SQLite3、CDR 和普通或 FILE/zstd 分卷。缺清单、异常或不支持的包会显示提示。MCAP、ROS 1 .bag、ZIP 和按消息压缩不在回放范围。阶段根据 robot_ws 指令识别，通用 ROS 2 录制没有相关话题时不能推断实验目的。
+- 解压使用 Qt 的 `CacheLocation/playback`，可选用 `AUTOVIZ_PLAYBACK_CACHE` 指定。扫描临时解压文件逐卷移除，回放合并数据仅在本次运行中复用，正常退出自动清理。请为解压和合并留出可用空间。非正常退出可能留下临时文件。
+
+### 只分享 CSV
+
+1. 在“回放数据”中选择实验文件夹，单击实验，点右侧“导出 CSV”。无需播放，也不改变当前播放位置。
+2. 分享给别人分析时，使用默认的“分析总表”，选择时间范围和采样频率。点“选择保存位置并导出”，选择原包以外的文件夹。完成后可点“打开文件夹”查看一个带包名和导出时间的 CSV。
+3. 如需检查消息原值，切换到“原始明细”，再勾选话题。每次会新建一个带时间的文件夹，只保存所选时段有消息的文件。两种模式都使用带 BOM 的 UTF-8，取消或出错会清理临时文件。
+
+#### 分析总表
+
+- 沿用 record/record_data.py 的 58 列和单位。同一行可对照目标与实际航向、深度、速度、履带反馈、推力器、电池和累计里程。默认经纬度留空，可勾选“包含经纬度”。目标经纬度为预留列。分享前请检查时间等其他信息。
+- 默认整个数据包、10 Hz，每 0.1 秒一行。也可选 1 Hz 查看趋势，或选 100 Hz 对照现场记录。有行为树状态时可以选择“仅任务运行时段”，仅保留状态为 2 的采样点，每次进入任务时里程归零。选择单个实验阶段时，范围为该阶段首末指令的录制时间，里程从阶段内第一条有效定位开始累计。
+- 总表时间为 UTC，目录显示北京时间。每个采样点取该时刻或之前最近的消息，普通信号超过 1 秒、指令和行为树状态超过 3 秒视为过期。缺失或过期字段留空，没有有效信号的时段不生成行。提高频率可能重复同一个读数，无法还原现场定时器的每一次回调。只有录到惯导、定位、底盘指令或底盘状态之一时才提供总表。
+- 如需复核现场任务表，可选“仅任务运行时段”和 100 Hz，并按需包含经纬度。多分卷时间倒退时总表会报错，可切换到明细核查。
+
+#### 原始明细
+
+默认不选含坐标的定位和原始惯导。可选整包或主要阶段，按消息原有时间和字段单位输出。表头沿用 record/csv_record_node.py。
+
+| 文件 | 话题 |
+| --- | --- |
+| chassis_states.csv | /chassis_states |
+| chassis_command.csv | /chassis_command |
+| location.csv | /location |
+| raw_ins.csv | /raw_ins |
+| task_params.csv | /task_params |
+| system_run_states.csv | /system_run_states |
+| behavior_instruction_state.csv | /behavior_tree_state、/instruction_type，可分别勾选，按“消息类型”区分 |
+
+明细的“时间”是北京时间，精确到毫秒。“时间戳”是 bag 录制时刻的 Unix 秒，保留九位小数，现场 record 节点的回调时间无法从 bag 还原。用表格软件导入时可把“时间戳”设为文本以保留全部数字。旧底盘布局缺失的列留空。文本开头可能触发表格公式的字符会加英文单引号。CSV 导出不生成 CAN 抓包，不包含原始 bag 或解压文件。
+
+## 可视化数据来源
+
 控制状态详情分别显示 Action 期望模式、控制节点下发模式和底盘执行反馈，并附 ROS 接收/rosbag
 记录时间、topic 序号、刷新年龄和过期状态。当前 robot_ws 三个相关消息没有发布端 Header，
 因此发布端时间与源到 Server 接收延迟会显示为“不可用”。
@@ -49,7 +97,7 @@ Server 的 20 Hz 完整快照或高倍率回放可能在一次 Client 刷新之�
 运动总览和控制指令均只显示当前完整快照，不为短暂 mode=0 增加 UI 补偿队列、停留计时或
 “无效（切换）”展示状态。
 
-远程 Server 与本地 bag 由 `DataManager` 的活动数据源所有权强制互斥。开始选择 bag 时先把
+远程 Server 与本地 bag 由 `DataManager` 的活动数据源所有权强制互斥。开始加载 bag 时先把
 所有权切到 `Ros2Bag`，再异步断开 Server；切回 Server 时先停止 bag session，再把所有权切到
 `Remote`。不属于当前活动来源的延迟 snapshot 和 reset 会被拒绝，因此开启 `auto_connect`
 也不会让迟到的远程 mode 覆盖本地回放状态。每个本地快照携带单调序号，控制总览、控制指令和
@@ -94,7 +142,7 @@ cmake --build AutoVizClient/build --parallel
 ```
 
 Linux 固定使用 Qt5。配置阶段直接查找 Core、Widgets、Network 和 Sql；需要
-可用的 C++17 编译器、CMake、Qt5 开发包和 protobuf 开发包。
+可用的 C 和 C++17 编译器、CMake、Qt5 开发包和 protobuf 开发包。
 
 ### 3. 运行开发版本
 
@@ -118,6 +166,7 @@ Linux 固定使用 Qt5。配置阶段直接查找 Core、Widgets、Network 和 S
 
 ```text
 AutoVizClient/package/AutoViz-Linux/
+  快速上手.txt              # 实验回放和 CSV 分享操作
   bin/
     AutoViz                 # 安装后的启动器
     AutoViz.bin             # Qt 主程序，不直接启动
@@ -125,7 +174,8 @@ AutoVizClient/package/AutoViz-Linux/
     plugins/platforms/      # qxcb、qoffscreen
     plugins/sqldrivers/     # qsqlite，bag 回放需要
     qt.conf
-  lib/                      # Qt5、Qt5XcbQpa、protobuf
+  licenses/                 # 随包的解析、解压组件许可
+  lib/                      # Qt5、Qt5XcbQpa、protobuf、ICU、SQLite 等
 ```
 
 在开发机验证或交付后运行：
@@ -145,7 +195,15 @@ X11/Wayland 基础库；目标机必须提供这些系统组件。
 
 ## Linux：可选验证
 
-真实 bag 可验证 SQLite 插件与原生回放链路：
+从 AutoVizClient 目录可执行自带的目录测试，不需要真实录制文件。构建测试需要 Qt Test。YAML 解析器和 zstd 解码器使用随源码提供的 C 文件，需启用与 C++ 同套工具链的 C 编译器。
+
+```bash
+cmake -S . -B build -DAUTOVIZ_CATALOG_TESTS=ON
+cmake --build build --target AutoVizCatalogScan -j4
+./build/AutoVizCatalogScan --self-test
+```
+
+从仓库根目录用真实 bag 验证 SQLite 插件与原生回放链路。
 
 ```bash
 ./AutoVizClient/build/AutoVizClientPlaybackTests /path/to/rosbag2_*
@@ -163,6 +221,18 @@ CMake 参数提供；Client 的 `CMakeLists.txt` 不选择编译器，也不写�
 匹配的 protobuf 与 AutoVizProto SDK。不要将 Linux 的 `build/`、`package/` 或 `.so/.a`
 文件带到 Windows。
 
+### 从源码打包并自检
+
+在配好同一套 Qt 6 MinGW 工具链、Ninja、CMake、Qt Test 和 protobuf SDK 的 Windows 构建机上，从包含 AutoVizProto 和 AutoVizClient 的目录执行以下命令。若使用命令行，确保 PATH 能找到该 Kit 的 gcc、g++、Ninja 和 CMake，CMAKE_PREFIX_PATH 包含 Qt 和 protobuf 安装前缀。
+
+```powershell
+.\AutoVizProto\scripts\bootstrap_proto.ps1
+cmake -S AutoVizClient -B AutoVizClient\build -G Ninja -DCMAKE_BUILD_TYPE=Release
+.\AutoVizClient\scripts\package_windows.ps1 -VerifyCatalog
+```
+
+自检通过后，整目录复制 `AutoVizClient\package\AutoViz-MinGW` 到使用者电脑，启动 `bin\AutoViz.exe`。使用者无需安装上述开发工具。下文的盘符、路径仅为开发环境示例。
+
 ### 方案 1（当前基线）：Qt Creator Qt 6.10 / MinGW 13.1
 
 当前 Windows 开发环境以 Qt Online Installer 安装的 Qt Creator Kit 为基准：
@@ -178,7 +248,7 @@ protobuf 35.1 使用上述 MinGW 13.1 编译为静态库，并直接安装在无
 `D:\protobuf-35.1-mingw1310`。该路径可避免 MinGW `windres` 编译 `assets/autoviz.rc` 时
 错误拆分带空格的传递 include 路径。
 
-当前用户环境已配置为：
+示例构建环境配置如下：
 
 ```text
 Protobuf_ROOT=D:\protobuf-35.1-mingw1310
@@ -202,20 +272,17 @@ MinGW 13.1。不要以另一套独立 MinGW 替换它，除非 Qt、protobuf 和
 `AutoVizClient\build` 根目录，已验证可用：
 
 ```powershell
-Set-Location E:\Coding\AutoViz\AutoVizClient\build
-cmake -G "MinGW Makefiles" .. -DCMAKE_BUILD_TYPE=Release
-mingw32-make.exe -j 8
+cmake -S AutoVizClient -B AutoVizClient\build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build AutoVizClient\build --parallel 8
 ```
 
 完成上述构建后，标准的发布命令为：
 
 ```powershell
-cmake --install . --prefix ..\package\AutoViz-Qt6-MinGW
+cmake --install AutoVizClient\build --prefix AutoVizClient\package\AutoViz-MinGW
 ```
 
-`scripts\package_windows.ps1` 仅封装上述 `cmake --build`/`cmake --install`；它不配置
-CMake、Qt 或编译器，因此首次运行前 `build` 中必须已有 `CMakeCache.txt`。当前默认输出目录
-为 `package\AutoViz-Qt6-MinGW`。
+脚本 `AutoVizClient\scripts\package_windows.ps1` 基于现有 CMake 缓存构建并安装。默认输出到 `AutoVizClient\package\AutoViz-MinGW`。传入 `-VerifyCatalog` 时还会启用并运行自检。
 
 首次从 MSYS2、Ninja、Visual Studio 或其他编译器切换到该流程时，必须先清除
 `AutoVizClient\build` 根目录的 CMake 缓存和生成文件；不同生成器、不同 MinGW 不能共享
@@ -307,8 +374,6 @@ cmake --build AutoVizClient\build --parallel $env:NUMBER_OF_PROCESSORS
 
 ```powershell
 $ProjectRoot = 'E:\Coding\AutoViz\AutoVizClient'
-# 清空 package 目录
-Remove-Item -Recurse -Force "$ProjectRoot\package" -ErrorAction SilentlyContinue
 $PackageRoot = "$ProjectRoot\package\AutoViz-MinGW"
 cmake --install "$ProjectRoot\build" --prefix $PackageRoot
 & "$PackageRoot\bin\AutoViz.exe"
@@ -319,14 +384,20 @@ cmake --install "$ProjectRoot\build" --prefix $PackageRoot
 
 #### 4. 使用脚本增量构建并打包
 
-调试时可继续用 CLion 或 Qt Creator 配置、构建和运行 `AutoVizClient/build/`。以下脚本不重新
-配置 CMake、不删除 IDE 的构建缓存；它只对该目录执行 Release 增量构建，然后删除并重建
+调试时可继续用 CLion 或 Qt Creator 配置、构建和运行 `AutoVizClient/build/`。默认不重新
+配置 CMake，不删除 IDE 的构建缓存；它只对该目录执行 Release 增量构建，然后删除并重建
 `package/AutoViz-MinGW/`。
 
 ```powershell
 # 从仓库根目录执行；-Run 会在打包完成后启动程序。
 .\AutoVizClient\scripts\package_windows.ps1
 .\AutoVizClient\scripts\package_windows.ps1 -Run
+```
+
+可选用 `-VerifyCatalog` 重新配置并开启 Qt Test 测试目标。脚本把临时测试程序放入发布包，限制 PATH 并清除插件搜索路径覆盖，验证随包的 SQLite 驱动、普通包、zstd 解压、中文路径和增量更新。测试结束移除测试程序。自检通过后仍应在 Windows 桌面上从发布包选择实际目录，双击一个普通包和一个压缩包并检查阶段跳转。
+
+```powershell
+.\AutoVizClient\scripts\package_windows.ps1 -VerifyCatalog
 ```
 
 脚本默认以 Windows 报告的逻辑核心数并行构建；可按需限制并行数，例如

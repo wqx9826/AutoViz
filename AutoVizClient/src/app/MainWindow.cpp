@@ -144,6 +144,8 @@ MainWindow::~MainWindow()
     if (m_remoteSource != nullptr) {
         m_remoteSource->disconnectFromServer();
     }
+    delete m_playbackSource;
+    m_playbackSource = nullptr;
     delete m_dataManager;
 }
 
@@ -501,10 +503,7 @@ void MainWindow::initializeLocalPlaybackSource()
     connect(m_playbackSource, &autoviz::playback::LocalRosbagPlaybackSource::playbackStateChanged,
             this, [this](autoviz::playback::PlaybackState state, const QString& text) {
                 m_playbackStateText = text;
-                const bool visible = state == autoviz::playback::PlaybackState::Playing
-                                     || state == autoviz::playback::PlaybackState::Paused
-                                     || state == autoviz::playback::PlaybackState::Completed;
-                m_visualizationView->setPlaybackSpeedVisible(visible);
+                m_visualizationView->setPlaybackState(state);
                 if (state == autoviz::playback::PlaybackState::Stopped) {
                     m_controlPanel->clearHistory();
                 }
@@ -512,7 +511,8 @@ void MainWindow::initializeLocalPlaybackSource()
     connect(m_playbackSource, &autoviz::playback::LocalRosbagPlaybackSource::playbackRateChanged,
             m_visualizationView, &VisualizationView::setPlaybackRate);
     connect(m_playbackSource, &autoviz::playback::LocalRosbagPlaybackSource::positionChanged,
-            this, [this](qint64 positionNs, qint64) {
+            this, [this](qint64 positionNs, qint64 durationNs) {
+                m_visualizationView->setPlaybackPosition(positionNs, durationNs);
                 if (positionNs < m_lastPlaybackPositionNs) {
                     m_controlPanel->clearHistory();
                     m_lastPlaybackSceneRefreshMs = 0;
@@ -521,34 +521,54 @@ void MainWindow::initializeLocalPlaybackSource()
             });
     connect(m_visualizationView, &VisualizationView::playbackRateChanged,
             m_playbackSource, &autoviz::playback::LocalRosbagPlaybackSource::setPlaybackRate);
+    connect(m_visualizationView, &VisualizationView::playbackPauseRequested, this, [this](bool pause) {
+        if (pause) m_playbackSource->pause();
+        else m_playbackSource->play();
+    });
+    connect(m_visualizationView, &VisualizationView::playbackSkipRequested, this, [this](int seconds) {
+        resetPlaybackView();
+        m_playbackSource->skipSeconds(seconds);
+    });
+    connect(m_visualizationView, &VisualizationView::playbackSeekRequested, this, [this](qint64 positionNs) {
+        resetPlaybackView();
+        m_playbackSource->seek(positionNs);
+    });
+    connect(m_visualizationView, &VisualizationView::playbackRestartRequested, this, [this] {
+        resetPlaybackView();
+        m_playbackSource->restart();
+    });
+}
+
+void MainWindow::resetPlaybackView()
+{
+    m_controlPanel->clearHistory();
+    // 跳转或重播时断开旧轨迹与曲线，自动视图重新根据目标位置的运行模式切换。
+    m_lastPlaybackPositionNs = 0;
+    m_lastPlaybackSceneRefreshMs = 0;
+    m_pendingAutoMainViewModeSinceMs = 0;
+    if (m_sceneManager != nullptr) {
+        m_sceneManager->resetPlaybackSession();
+        if (m_requestedMainViewMode == autoviz::render::MainViewMode::Auto) {
+            m_effectiveMainViewMode = autoviz::render::MainViewMode::TopDownXY;
+            m_pendingAutoMainViewMode = m_effectiveMainViewMode;
+            m_sceneManager->setMainViewMode(m_effectiveMainViewMode);
+        }
+    }
 }
 
 void MainWindow::openRosbagPlaybackDialog()
 {
     if (m_playbackDialog == nullptr) {
         m_playbackDialog = new autoviz::ui::playback::RosbagPlaybackDialog(m_playbackSource, this);
+        m_visualizationView->setStagePanel(m_playbackDialog->stagePanel());
+        connect(m_playbackDialog,&autoviz::ui::playback::RosbagPlaybackDialog::stagePanelChanged,
+                this,[this]{m_visualizationView->setStagePanel(m_playbackDialog->stagePanel());});
         const auto activatePlayback = [this]() {
-                    m_dataManager->activateInputSource(
-                        autoviz::datacenter::VisualizationInputSource::Ros2Bag);
-                    if (m_remoteSource != nullptr) m_remoteSource->disconnectFromServer();
-                    m_controlPanel->clearHistory();
-                    // 清空主线程可见的旧快照，避免 Worker 刚开始新会话时仍把上一轮
-                    // 完成后的 T-Z 图或轨迹绘制一帧。自动模式的新会话从 XY 起步，后续
-                    // 再由新的运行模式按既有防抖规则决定是否切到 T-Z。
-                    m_dataManager->resetVisualizationData(
-                        autoviz::datacenter::VisualizationInputSource::Ros2Bag);
-                    m_lastPlaybackPositionNs = 0;
-                    m_lastPlaybackSceneRefreshMs = 0;
-                    m_pendingAutoMainViewModeSinceMs = 0;
-                    if (m_sceneManager != nullptr) {
-                        m_sceneManager->resetPlaybackSession();
-                        if (m_requestedMainViewMode == autoviz::render::MainViewMode::Auto) {
-                            m_effectiveMainViewMode = autoviz::render::MainViewMode::TopDownXY;
-                            m_pendingAutoMainViewMode = m_effectiveMainViewMode;
-                            m_sceneManager->setMainViewMode(m_effectiveMainViewMode);
-                        }
-                    }
-                };
+            m_dataManager->activateInputSource(autoviz::datacenter::VisualizationInputSource::Ros2Bag);
+            if (m_remoteSource != nullptr) m_remoteSource->disconnectFromServer();
+            m_dataManager->resetVisualizationData(autoviz::datacenter::VisualizationInputSource::Ros2Bag);
+            resetPlaybackView();
+        };
         connect(m_playbackDialog, &autoviz::ui::playback::RosbagPlaybackDialog::playbackLoading,
                 this, activatePlayback);
         connect(m_playbackDialog, &autoviz::ui::playback::RosbagPlaybackDialog::playbackStarting,
@@ -605,7 +625,8 @@ void MainWindow::openConnectionDialog()
     settings.setValue(QStringLiteral("server/host"), m_connectionDialog->host());
     settings.setValue(QStringLiteral("server/port"), m_connectionDialog->port());
     settings.setValue(QStringLiteral("server/auto_connect"), m_connectionDialog->autoConnect());
-    if (m_playbackSource != nullptr) m_playbackSource->stop();
+    if (m_playbackDialog) m_playbackDialog->leavePlayback();
+    if (m_playbackSource) m_playbackSource->cancelLoad();
     m_dataManager->activateInputSource(
         autoviz::datacenter::VisualizationInputSource::Remote);
     m_dataManager->resetVisualizationData(

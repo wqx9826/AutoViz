@@ -358,3 +358,50 @@ QT_QPA_PLATFORM=offscreen AutoVizClient/build/AutoVizControlStatusUiTests
   新快照缺失时连接线和节点一起清除。浅色主题下两点/四点截图已读图核对。
 - 这是共用 SceneManager 的显示调整，远程与 bag 使用同一效果；协议和输入转换沿用
   上一轮已验证的 Protocol 2.9。重新启动本次构建的 Client 即可使用新样式。
+
+## 2026-12-16 实验目录与多分卷回放
+
+Linux Qt5 本地验证命令在 AutoViz 根目录执行。集成测试使用 2026-12-16 的 TestData 样本，当时依赖 Qt Test 和外部 zstd，原生目录版本已内置解码器。
+
+```bash
+cmake -S AutoVizClient -B AutoVizClient/build -DAUTOVIZ_CATALOG_TESTS=ON
+cmake --build AutoVizClient/build -j4
+AutoVizClient/build/AutoVizClientPlaybackTests --self-test
+QT_QPA_PLATFORM=offscreen AutoVizClient/build/AutoVizControlStatusUiTests
+QT_QPA_PLATFORM=offscreen AutoVizClient/build/AutoVizCatalogTests ../TestData/rosbag
+AutoVizClient/build/AutoVizPlaybackSourceSmoke ../TestData/rosbag/20260912/rosbag2_2026_09_12-03_07_33
+```
+
+上述用例通过。对普通包可加 `--verify` 仅执行完整预检。Qt 集成用例覆盖展开、片段首帧、阶段高亮、停止后再次定位、双击、切包复用和取消解压。真实 9、13、20 卷样本分别验证播放、暂停、跨卷定位及结束。缺卷、zstd 损坏和不可用缓存目录用隔离样本验证。目录 266 个路径中 260 个通过播放器预检，另有 2 个缺元数据、3 个无支持通道和 1 个手动转换副本解码失败。具体原因见 TestData/analysis/archive/migration_20261216/preflight.tsv。无 Windows 实机或全库逐包 UI 播放验收。
+
+## 2026-12-17 主视图回放控制条
+
+Linux Qt5 开启 `AUTOVIZ_CATALOG_TESTS` 后，在 AutoVizClient 下运行 `build/AutoVizPlaybackControlsTests ../../TestData/rosbag`。使用隔离配置禁用自动连接，从真实主窗口打开实验目录并双击 08_15-09_01_37。默认与 QT_SCALE_FACTOR=2 均通过。验证纯图标提示、暂停与继续、暂停中连续两次前进累计 30 秒、前后越界、结束后退回暂停、播放中与暂停中重播、保留 2.5 倍速、保持侧栏收起、停止后隐藏。既有解码自测、状态面板及压缩包目录集成测试通过。Linux 发布程序已使用独立配置离屏启动并确认初始化成功。
+
+### 三行回放面板与时间轴
+
+同一主窗口用例在默认缩放和 QT_SCALE_FACTOR=2 下验证了倍速、图标和进度条从上到下排列。真实包测试覆盖拖动时预览和阻止自动回写、释放后单次定位、包头包尾、暂停及播放期间跳转、结束后回拖暂停、2.5 倍速保持。目录切包、停止后重新定位及 zstd 缓存测试通过。
+
+## 2026-12-17 原生实验目录
+
+- Linux 主构建使用 Qt 5.15。启动发布包时隔离用户设置和环境，确认 UI 初始化。确认 Qt Sql、SQLite 及 Qt 依赖的 zstd 解析到随包目录。复制到临时发布目录的测试程序用随包插件、库以及空工具路径跑通真实目录、主窗口控制和自带样例。另在 Linux Qt 6.11.1 下编译客户端并运行目录自检和真实目录集成测试。Windows 尚未实机编译、运行。
+- 启用 `AUTOVIZ_CATALOG_TESTS` 后，运行 `build/AutoVizCatalogScan --self-test` 可验证中文空格路径、无日期的多级同名目录、直接选包、增删移动、离线保留、非法清单、越界分卷、缺失清单与 zstd 原始块。不需要 TestData。Windows 打包验证命令见 AutoVizClient README 中的“从源码打包并自检”。
+- 真实库共 266 个目录，12 对副本折叠为 254 项。与旧索引按相对路径比对，4,715 个话题条目、1,788 个阶段和 3,390 个片段的标签、纳秒起止、消息数及阶段引用一致。2,000 个任务的动作类别、ID 和状态序列一致，27 条报告关联的标题和摘要一致。首次扫描约 110 秒，缓存命中 266 项时约 0.18 秒，时间含命令行快照写出，随设备和数据而变。9、13、20 卷压缩包分别通过预检、播放、暂停、定位和结束测试。
+- 在中文、多层、带空格的只读目录中测试改名后的真实普通包，主目录和直接选包均识别 4 个阶段、703 个片段，播放与源文件 SHA-256 复核通过。Chrome 离线验证独立网页检索、折叠和展开。验证过程数据保存在 TestData/analysis/cache/validation/native。
+
+## 2026-12-17 紧凑阶段导航与 CSV 分享
+
+- Linux Qt5 及 Qt6 通过 AutoVizCatalogScan --self-test 的普通包、压缩包和 CSV 边界测试，以及 AutoVizCatalogTests 的阶段跳转测试。Linux Qt5 的 AutoVizPlaybackControlsTests 在 1 倍和 2 倍缩放通过筛选框宽度、阶段展开、收起、选定阶段实际写 CSV 和默认不选坐标话题的检查。未在 Windows 实机测试。
+- 2026-11-28 的 01_49_02 包按整包导出七份 CSV，用 ROS 2 反序列化核对 76,917 条消息的原始字段、纳秒时间戳和 record 表头。首段定深航行单选底盘指令导出 3,265 行，含起止时间端点。2026-08-15 的 09_01_37 包核对行为树和指令共 1,082 条合并记录。
+- 另测 280、344、392 字节的底盘历史布局，缺失列分别为 25、17、12。9 卷 zstd 真实包成功导出七份文件。普通和压缩包中途取消均未在目标目录留下文件。验证数据位于 TestData/analysis/cache/validation/native。
+
+## 2026-12-17 首次使用与分析总表
+
+- Linux Qt5 的 AutoVizPlaybackControlsTests 在 1 倍、2 倍缩放下从空配置打开文件夹，验证搜索无结果、恢复选中、导出模式切换、默认 10 Hz 不含经纬度、按阶段输出单个 58 列 CSV 和“从头播放”。离屏测试未覆盖真实新用户操作及 Windows 原生文件对话框。
+- AutoVizCatalogScan --self-test 包含普通和 FILE/zstd 测试包，核对同一时刻的 58 列、时间戳、模式及取消。用 2026-11-28 的 02_05_56 包对照 02-06-36 现场样表，任务运行时段 100 Hz 得到 77,800 行，样表 77,793 行。58 列表头顺序一致，末尾里程均为 832.8149113536814 米。10 Hz 得到 7,780 行，逐行对照 SQLite 原始惯导和底盘指令，共核对 77,800 个数值。
+- 01_49_02 包按阶段生成 653 行，整包明细与此前七个文件逐字节一致。2026-09-12 的 02_54_39、07_42_09、03_07_33 文件压缩分卷总表均成功。
+
+## 2026-12-18 实验目录回归
+
+- Linux Qt5 重新构建并通过目录自检、解码和控制状态测试。真实目录集成测试关闭副本折叠，逐一核对磁盘上的 263 个存储目录均出现在列表中。恢复折叠后显示 251 条。测试按实际路径校验，实验数量可变化。
+- 阶段定位、停止后跳转、压缩包跨卷定位、缓存复用、取消解压，以及 1 倍和 2 倍缩放下的主窗口回放和 CSV 导出用例均通过。真实目录用例依赖指定录制样本，无实验数据时可运行 `AutoVizCatalogScan --self-test`。
