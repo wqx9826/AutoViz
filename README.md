@@ -11,7 +11,7 @@ AutoVizClient  protobuf/TCP -> Qt UI
 AutoVizClient 还可在不启动 Server、ROS2、WSL 或虚拟机的情况下，直接打开 robot_ws
 录制的 ROS2 Humble `sqlite3` bag。菜单栏选择“回放数据 → 选择实验文件夹”，可选单个 bag 或任意上级目录。
 Linux 和 Windows 共用原生扫描器，自动递归搜索和增量更新，无需约定日期目录、包名、外部索引、Python 或 zstd 命令。
-单击预览实验，双击从头回放，单击阶段精确跳转。
+单击预览实验，双击从头回放。点任务号从任务起点播放，展开后可点运动阶段或原始片段跳转。
 支持普通 `.db3` 和 zstd 文件级分卷，主视图右上角的回放面板可调速、重播、前后跳转 15 秒、暂停或继续，底部进度条支持点击和拖动定位。
 单击实验后可选“从头播放”或[导出 CSV](AutoVizClient/README.md#只分享-csv)。默认生成一份按时间对齐的 58 列分析总表，也可按话题导出原始明细。
 详见 [实验目录与回放](AutoVizClient/README.md#实验目录与回放)。

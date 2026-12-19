@@ -11,6 +11,8 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QSet>
+#include <algorithm>
+#include <utility>
 
 namespace autoviz::playback {
 namespace {
@@ -27,6 +29,7 @@ bool readParts(const QJsonArray& array, QVector<ExperimentPart>& parts, int limi
         const QJsonObject object = v.toObject();
         ExperimentPart part;
         part.label = object["label"].toString();
+        part.isTask = object["source"].toString() == "/task_params";
         part.begin = object["start_ns"].toString().toLongLong();
         part.end = object["end_ns"].toString().toLongLong();
         if (part.begin <= 0 || part.end < part.begin || part.label.isEmpty()) return false;
@@ -39,6 +42,53 @@ bool readParts(const QJsonArray& array, QVector<ExperimentPart>& parts, int limi
     }
     return true;
 }
+}
+
+QVector<NavigationPart> Experiment::navigation() const
+{
+    // A task message is a start marker. Its publication stops long before motion ends.
+    QVector<NavigationPart> roots, tasks;
+    for (const ExperimentPart& stage : stages) {
+        if (stage.isTask) tasks.append({stage.label, stage.begin, stage.end, true, {}});
+    }
+    for (int i = 1; i < tasks.size(); ++i)
+        tasks[i-1].end = qMin(tasks[i-1].end, tasks[i].begin - 1);
+
+    for (const ExperimentPart& stage : stages) {
+        if (stage.isTask) continue;
+        // A command can already be active at a task boundary. Split its visible
+        // interval so a child never seeks back into the preceding task.
+        auto next = std::upper_bound(tasks.begin(), tasks.end(), stage.begin,
+            [](qint64 stamp, const NavigationPart& task) { return stamp < task.begin; });
+        for (;;) {
+            NavigationPart* parent = next == tasks.begin() ? nullptr : &*(next - 1);
+            const qint64 start = parent ? qMax(stage.begin, parent->begin) : stage.begin;
+            const qint64 end = next == tasks.end() ? stage.end : qMin(stage.end, next->begin - 1);
+            NavigationPart motion{stage.label, start, end, false, {}};
+            for (int index : stage.parts) {
+                const ExperimentPart& event = events.at(index);
+                const qint64 first = qMax(start, event.begin);
+                const qint64 last = qMin(end, event.end);
+                if (first <= last)
+                    motion.children.append({QString(), first, last, false, {}});
+            }
+            if (!motion.children.isEmpty()) {
+                motion.begin = motion.children.first().begin;
+                motion.end = motion.children.last().end;
+                if (motion.children.size() == 1) motion.children.clear();
+                if (parent) {
+                    parent->end = qMax(parent->end, motion.end);
+                    parent->children.append(std::move(motion));
+                } else {
+                    roots.append(std::move(motion));
+                }
+            }
+            if (next == tasks.end() || next->begin > stage.end) break;
+            ++next;
+        }
+    }
+    roots += tasks;
+    return roots;
 }
 
 bool ExperimentCatalog::exportHtml(const QString& path, QString& error) const
@@ -108,7 +158,7 @@ void ExperimentCatalog::replace(const QString& root, const QJsonArray& rows)
         }
         if (!playable && bag.problem.isEmpty()) bag.problem = QObject::tr("没有可回放通道");
         for (const ExperimentPart& stage : bag.stages) {
-            if (stage.label.startsWith("任务号 ")) ids << stage.label;
+            if (stage.isTask) ids << stage.label;
             else bag.labels << stage.label;
         }
         ids.removeDuplicates();

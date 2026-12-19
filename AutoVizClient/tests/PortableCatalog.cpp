@@ -108,6 +108,19 @@ int testPortableCatalog()
     catalog.replace(first,rows);
     CHECK(catalog.entries().size() == 1 && catalog.entries().first().path == first);
     CHECK(catalog.entries().first().problem.isEmpty());
+    const auto standalone = catalog.entries().first().navigation();
+    CHECK(standalone.size()==1 && !standalone.first().isTask && standalone.first().label=="定深航行");
+    Experiment overlap;
+    overlap.events = {{"定深航行", 10, 45, {}}, {"定深航行", 47, 50, {}}};
+    overlap.stages = {{"定深航行", 10, 50, {0,1}}, {"任务号 2", 20, 21, {}, true},
+                      {"任务号 2", 40, 41, {}, true}, {"任务号 3", 60, 61, {}, true}};
+    const auto grouped = overlap.navigation();
+    CHECK(grouped.size()==4 && !grouped[0].isTask && grouped[0].end==19);
+    CHECK(grouped[1].isTask && grouped[1].children.size()==1 && grouped[1].children[0].begin==20);
+    CHECK(grouped[1].end==39 && grouped[2].begin==40 && grouped[2].end==50);
+    CHECK(grouped[2].children.size()==1 && grouped[2].children[0].children.size()==2);
+    CHECK(grouped[2].children[0].children[0].begin==40 && grouped[3].children.isEmpty());
+    CHECK(overlap.events[0].begin==10 && overlap.events[0].end==45);
     CHECK(QDir().mkpath(second));
     CHECK(writeFile(second+"/metadata.yaml",manifest(true)));
     CHECK(writeFile(second+"/分卷 1.db3.zstd",frame(bytes)));

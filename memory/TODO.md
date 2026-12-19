@@ -2,7 +2,7 @@
 
 ## v2 本机实现
 
-- [x] 实验目录增量刷新、原始指令分段、右上角折叠阶段跳转、58 列分析总表、按话题导出明细及 FILE/zstd 多分卷会话缓存（Linux 本机验证）。
+- [x] 实验目录增量刷新、原始指令分段、任务号、运动阶段与指令片段分级跳转、58 列分析总表、按话题导出明细及 FILE/zstd 多分卷会话缓存（Linux 本机验证）。
 - [x] Protocol 2.0 完整快照、对称 FrameCodec、capability 和 typed 水下/平台结构。
 - [x] 删除 SubscribeRequest、ChannelUpdate、UPSERT/CLEAR。
 - [x] 完成 robot_ws 八条消息转换、SnapshotStore 和 20 Hz 发布。

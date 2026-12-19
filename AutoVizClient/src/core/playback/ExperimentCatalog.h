@@ -12,6 +12,15 @@ struct ExperimentPart {
     qint64 begin = 0;
     qint64 end = 0;
     QVector<int> parts;
+    bool isTask = false;
+};
+
+// Presentation intervals only. Original stages and event indices stay intact for export.
+struct NavigationPart {
+    QString label;
+    qint64 begin, end;
+    bool isTask;
+    QVector<NavigationPart> children;
 };
 
 struct Experiment {
@@ -22,6 +31,7 @@ struct Experiment {
     QMap<QString,qint64> topicCounts;
     bool readable = false;
     QVector<ExperimentPart> events, stages;
+    QVector<NavigationPart> navigation() const;
 };
 
 // Catalog timestamps are absolute nanoseconds, never JSON floating point.

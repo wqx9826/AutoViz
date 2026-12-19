@@ -44,6 +44,7 @@ private:
     void exportCsv();
     bool validPath(const Bag& bag);
     void resizeStages();
+    void highlightStage();
     void open(const Bag& bag, qint64 stamp);
     void playAt(qint64 stamp);
     void updateInfo(const autoviz::playback::RosbagInfo& info);
@@ -65,12 +66,15 @@ private:
     QTreeWidget *m_list, *m_stages, *m_nav;
     QWidget *m_panel, *m_transport, *m_detailsPane;
     QToolButton* m_toggle;
+    QPushButton* m_stageTitle;
+    QLabel* m_taskTime;
     QPlainTextEdit* m_details;
     QProgressBar* m_progress;
     QPushButton *m_playSelected, *m_pause, *m_stop, *m_start, *m_cancel, *m_csv;
     QSlider* m_position;
     bool m_dragging = false;
     bool m_auto = false;
+    qint64 m_currentStamp = -1;
     QTreeWidgetItem* m_marked = nullptr;
 };
 }

@@ -86,29 +86,32 @@ int main(int argc, char** argv)
     CHECK(collapsed > 0 && collapsed <= listed.size() && list->topLevelItemCount()==collapsed);
     qInfo() << "Catalog paths: OK" << recorded.size() << "visible after folding:" << collapsed;
     search->setText("08_15-09_01_37");
-    CHECK(tree->topLevelItemCount()==4);
-    CHECK(tree->topLevelItem(1)->childCount()==342);
-    CHECK(tree->topLevelItem(3)->childCount()==359);
+    CHECK(tree->topLevelItemCount()==1);
+    auto* task = tree->topLevelItem(0);
+    CHECK(task->text(0)=="任务号 5" && task->isExpanded() && task->childCount()==3);
+    auto* crawl = task->child(0);
+    CHECK(crawl->childCount()==342);
+    CHECK(task->child(2)->childCount()==359);
     QTest::qWait(60);
     if (qEnvironmentVariableIsSet("AUTOVIZ_TEST_SCREENSHOT"))
         dialog.grab().save(qEnvironmentVariable("AUTOVIZ_TEST_SCREENSHOT"));
-    const QRect rect = tree->visualItemRect(tree->topLevelItem(1));
+    const QRect rect = tree->visualItemRect(crawl);
     QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, QPoint(rect.left()-8, rect.center().y()));
-    CHECK(tree->topLevelItem(1)->isExpanded());
+    CHECK(crawl->isExpanded());
     QTest::qWait(1000);
-    CHECK(tree->topLevelItem(1)->isExpanded());
+    CHECK(crawl->isExpanded());
     CHECK(source.state() == PlaybackState::Empty);
-    auto* child = tree->topLevelItem(1)->child(2);
+    auto* child = crawl->child(2);
     const qint64 stamp = child->data(0,Qt::UserRole).toLongLong();
     QTest::mouseClick(tree->viewport(),Qt::LeftButton,{},tree->visualItemRect(child).center());
     CHECK(waitUntil([&]{return !error.isEmpty() || source.state()==PlaybackState::Playing;}));
     CHECK(error.isEmpty() && source.bagInfo().startTimeNs <= stamp);
-    CHECK(nav->currentItem()==nav->topLevelItem(1));
+    CHECK(nav->rootIndex().isValid() && nav->currentItem()==nav->topLevelItem(0)->child(0));
     dialog.show();
     search->setText("11_12-05_35_08");
     CHECK(list->topLevelItemCount()==1 && source.state()==PlaybackState::Playing);
-    CHECK(tree->topLevelItemCount()>=5);
-    auto* stage = tree->topLevelItem(4);
+    CHECK(tree->topLevelItemCount()==1 && tree->topLevelItem(0)->childCount()>=4);
+    auto* stage = tree->topLevelItem(0)->child(3);
     wanted = 518533242048LL;
     QTest::mouseClick(tree->viewport(),Qt::LeftButton,{},tree->visualItemRect(stage).center());
     CHECK(waitUntil([&]{return reached || !error.isEmpty();}));
@@ -119,8 +122,11 @@ int main(int argc, char** argv)
     reached = false;
     toggle->click();
     QTest::qWait(80);
-    nav->scrollToItem(nav->topLevelItem(4));
-    QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},nav->visualItemRect(nav->topLevelItem(4)).center());
+    auto* navTask = nav->topLevelItem(0);
+    CHECK(navTask && nav->rootIndex().isValid() && navTask->childCount()>=4);
+    CHECK(source.state()==PlaybackState::Stopped && nav->visualItemRect(navTask->child(0)).isValid());
+    nav->scrollToItem(navTask->child(3));
+    QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},nav->visualItemRect(navTask->child(3)).center());
     CHECK(waitUntil([&]{return reached && source.state()==PlaybackState::Playing;}));
     qInfo() << "Stage seek after stop: OK" << wanted;
     for (const QString& suffix : {"02_54_39","07_42_09","02_54_39"}) {
@@ -137,7 +143,7 @@ int main(int argc, char** argv)
             return !error.isEmpty() || (source.bagInfo().name.endsWith(suffix) &&
                                         source.state()==PlaybackState::Playing);
         }));
-        CHECK(error.isEmpty());
+        CHECK(error.isEmpty() && !nav->rootIndex().isValid());
         reached = false;
         wanted = source.bagInfo().durationNs()*3/4;
         source.seek(wanted);

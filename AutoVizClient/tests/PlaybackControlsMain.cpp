@@ -253,6 +253,103 @@ int main(int argc, char** argv)
     CHECK(!toggle->isChecked() && !pause->isChecked());
     source->stop();
     CHECK(waitFor([&]{ return source->state() == PlaybackState::Stopped && !controls->isVisible(); }));
+    // A single task needs only one fold. The title is also the jump target.
+    for (QAction* action : window.menuBar()->actions())
+        if (action->text()=="回放数据") action->trigger();
+    CHECK(waitFor([&]{return !status->property("scanning").toBool();},600000));
+    auto* stages = window.findChild<QTreeWidget*>("catalogStages");
+    auto* nav = window.findChild<QTreeWidget*>("phaseNavigation");
+    auto* title = dock->findChild<QPushButton*>("phaseTitle");
+    auto* taskClock = dock->findChild<QLabel*>("phaseTaskTime");
+    search->setText("11_29-02_35_09");
+    QTest::qWait(100);
+    CHECK(stages && nav && title && taskClock && stages->topLevelItemCount()==1);
+    auto* only = stages->topLevelItem(0);
+    CHECK(only->childCount()==4 && only->text(1)=="05:49.720");
+    const qint64 singleTime = only->data(0,Qt::UserRole).toLongLong();
+    const qint64 singleMotion = only->child(3)->data(0,Qt::UserRole).toLongLong();
+    QTest::mouseClick(stages->viewport(),Qt::LeftButton,{},stages->visualItemRect(only->child(3)).center());
+    CHECK(waitFor([&]{return source->state()==PlaybackState::Playing && source->bagInfo().name.endsWith("02_35_09")
+                            && title->text().contains("自主爬行");},120000));
+    CHECK(!toggle->isChecked() && !taskClock->isVisible() && title->text().contains("任务号 2"));
+    QTest::qWait(90);
+    if (!preview.isEmpty()) dock->grab().save(preview+"/single-closed.png");
+    const int beforeOpen = seeks.count();
+    toggle->click();
+    QTest::qWait(100);
+    CHECK(seeks.count()==beforeOpen && nav->rootIndex().isValid() && nav->model()->rowCount(nav->rootIndex())==4);
+    CHECK(title->text()=="任务号 2" && taskClock->isVisible() && taskClock->text()=="05:49.720");
+    CHECK(nav->currentItem()==nav->topLevelItem(0)->child(3));
+    CHECK(nav->viewport()->rect().contains(nav->visualItemRect(nav->currentItem()).center()));
+    if (!preview.isEmpty()) dock->grab().save(preview+"/single-open.png");
+    const qint64 singleOrigin = source->bagInfo().startTimeNs;
+    QTest::mouseClick(title,Qt::LeftButton);
+    CHECK(seeks.count()==beforeOpen+1 && seeks.last().at(0).toLongLong()==singleTime-singleOrigin);
+    CHECK(waitFor([&]{return nav->currentItem()==nav->topLevelItem(0)->child(0);}));
+    QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},nav->visualItemRect(nav->topLevelItem(0)->child(3)).center());
+    CHECK(seeks.last().at(0).toLongLong()==singleMotion-singleOrigin);
+    CHECK(waitFor([&]{return nav->currentItem()==nav->topLevelItem(0)->child(3) && position>=singleMotion-singleOrigin;}));
+    QTest::qWait(80);
+    if (!preview.isEmpty()) dock->grab().save(preview+"/single-selected.png");
+    toggle->click();
+    CHECK(!nav->isVisible() && !taskClock->isVisible() && title->text().contains("自主爬行"));
+    qInfo() << "Single task header and motion jumps OK";
+    // Two markers only 173 ms apart. Even at 8x, the collapsed task stays selected.
+    for (QAction* action : window.menuBar()->actions())
+        if (action->text()=="回放数据") action->trigger();
+    CHECK(waitFor([&]{return !status->property("scanning").toBool();},600000));
+    search->setText("11_29-00_50_58");
+    QTest::qWait(100);
+    CHECK(stages && stages->topLevelItemCount()==4);
+    auto* firstTask = stages->topLevelItem(0);
+    CHECK(firstTask->text(0)=="任务号 2" && firstTask->childCount()==2 && firstTask->isExpanded());
+    CHECK(firstTask->child(0)->text(0)=="定深航行" && firstTask->child(1)->text(0)=="紧急上浮");
+    for (int i=1; i<4; ++i) CHECK(stages->topLevelItem(i)->text(0)=="任务号 10");
+    const qint64 taskTime = firstTask->data(0,Qt::UserRole).toLongLong();
+    const qint64 motionTime = firstTask->child(0)->data(0,Qt::UserRole).toLongLong();
+    CHECK(motionTime-taskTime==172808960LL);
+    if (!preview.isEmpty()) search->window()->grab().save(preview+"/task-catalog.png");
+    QTest::mouseClick(stages->viewport(),Qt::LeftButton,{},stages->visualItemRect(firstTask).center());
+    CHECK(waitFor([&]{ return source->state()==PlaybackState::Playing && source->bagInfo().name.endsWith("00_50_58"); },120000));
+    const qint64 origin = source->bagInfo().startTimeNs;
+    CHECK(seeks.last().at(0).toLongLong()==taskTime-origin);
+    rate->setValue(8.0);
+    CHECK(waitFor([&]{return source->playbackRate()==8.0 && title->text().contains("定深航行");}));
+    toggle->click();
+    CHECK(nav->isVisible() && !nav->rootIndex().isValid() && nav->topLevelItemCount()==4);
+    auto* taskRow = nav->topLevelItem(0);
+    CHECK(!taskRow->isExpanded() && nav->currentItem()==taskRow && title->text()=="实验阶段");
+    const int count = seeks.count();
+    const auto arrow = [&]{
+        const QRect box = nav->visualItemRect(taskRow);
+        QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},QPoint(box.left()-8,box.center().y()));
+        QTest::qWait(100);
+    };
+    arrow();
+    CHECK(taskRow->isExpanded() && seeks.count()==count && nav->currentItem()==taskRow->child(0));
+    if (!preview.isEmpty()) dock->grab().save(preview+"/task-panel.png");
+    QSignalSpy positions(source,&LocalRosbagPlaybackSource::positionChanged);
+    const auto seekRow = [&](QTreeWidgetItem* row, qint64 time) {
+        positions.clear();
+        const int beforeClick = seeks.count();
+        const QPoint pt = nav->visualItemRect(row).center();
+        if (!nav->viewport()->rect().contains(pt)) return false;
+        QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},pt);
+        if (seeks.count()!=beforeClick+1 || seeks.last().at(0).toLongLong()!=time-origin) return false;
+        return waitFor([&]{
+            for (const auto& sample : positions) if (sample.first().toLongLong()==time-origin) return true;
+            return false;
+        });
+    };
+    CHECK(seekRow(taskRow->child(0),motionTime));
+    arrow();
+    CHECK(!taskRow->isExpanded() && nav->currentItem()==taskRow);
+    CHECK(seekRow(taskRow,taskTime));
+    QTest::qWait(200);
+    CHECK(nav->currentItem()==taskRow && !taskRow->isExpanded() && source->playbackRate()==8.0);
+    CHECK(title->text()=="实验阶段" && !taskClock->isVisible());
+    if (!preview.isEmpty()) dock->grab().save(preview+"/task-collapsed.png");
+    qInfo() << "Task and motion seeks at 8x OK";
     qInfo() << "Playback controls OK";
     return 0;
 }

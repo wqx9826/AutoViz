@@ -188,14 +188,16 @@ QFrame#phasePanel {
     border: 1px solid #CFDCE6;
     border-radius: 12px;
 }
-QToolButton#phaseToggle {
+QPushButton#phaseTitle, QToolButton#phaseToggle {
     background: transparent;
     border: none;
     padding: 3px 6px;
     font-weight: 600;
     color: #004D7A;
 }
-QToolButton#phaseToggle:hover { background: #EFF6FC; border-radius: 6px; }
+QPushButton#phaseTitle:hover, QToolButton#phaseToggle:hover { background: #EFF6FC; border-radius: 6px; }
+QPushButton#phaseTitle { text-align: left; min-height: 0px; }
+QLabel#phaseTaskTime { color: #51667C; font-weight: 400; }
 QLabel#catalogPath, QLabel#catalogScanStatus { color: #41576B; }
 QTreeWidget#phaseNavigation, QTreeWidget#catalogBags, QTreeWidget#catalogStages {
     background: #FFFFFF;
@@ -205,6 +207,12 @@ QTreeWidget#phaseNavigation, QTreeWidget#catalogBags, QTreeWidget#catalogStages 
     selection-background-color: #D9EDFB;
     selection-color: #004D7A;
 }
+QTreeWidget#phaseNavigation {
+    outline: 0;
+    border-top: 1px solid #DCE6EF;
+    padding-top: 2px;
+}
+QTreeWidget#phaseNavigation::item { background: transparent; border: none; }
 QTreeWidget#phaseNavigation::item, QTreeWidget#catalogBags::item, QTreeWidget#catalogStages::item {
     padding: 4px 5px;
 }

@@ -15,6 +15,7 @@
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QPlainTextEdit>
+#include <QPainter>
 #include "core/playback/CatalogScanner.h"
 #include <QProgressBar>
 #include <QPushButton>
@@ -34,11 +35,27 @@ namespace autoviz::ui::playback {
 using namespace autoviz::playback;
 namespace {
 
+// The panel chevron sits on the right, separate from the tree's branch arrows.
+class PanelToggle final : public QToolButton {
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QToolButton::paintEvent(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.translate(width() / 2.0, height() / 2.0);
+        const qreal unit = qMin(width(), height()) / 28.0;
+        painter.scale(unit, isChecked() ? -unit : unit);
+        painter.setPen(QPen(palette().buttonText().color(), 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawPolyline(QPolygonF() << QPointF(-4.5,-2) << QPointF(0,2.5) << QPointF(4.5,-2));
+    }
+};
+
 QTreeWidget* stageTree(const QString& name)
 {
     auto* tree = new QTreeWidget;
     tree->setObjectName(name);
-    tree->setHeaderLabels({"阶段 / 片段", "包内起点"});
+    tree->setHeaderLabels({"任务 / 运动阶段", "包内起点"});
     tree->setExpandsOnDoubleClick(false);
     tree->setUniformRowHeights(true);
     tree->setIndentation(16);
@@ -48,28 +65,57 @@ QTreeWidget* stageTree(const QString& name)
     return tree;
 }
 
-void populate(QTreeWidget* tree, const Experiment& bag)
+enum RowRole { BeginRole = Qt::UserRole, EndRole, TaskRole, LabelRole };
+
+void addRows(QTreeWidgetItem* parent, const QVector<NavigationPart>& rows, qint64 origin)
+{
+    int fragment = 0;
+    for (const NavigationPart& part : rows) {
+        auto* row = new QTreeWidgetItem(parent);
+        const QString label = part.label.isEmpty() ? QStringLiteral("片段 %1").arg(++fragment) : part.label;
+        const QString count = part.isTask || part.children.isEmpty()
+            ? QString() : QStringLiteral(" ×%1").arg(part.children.size());
+        row->setText(0, label + count);
+        row->setText(1, playbackClockText(part.begin - origin, true));
+        row->setData(0, BeginRole, part.begin);
+        row->setData(0, EndRole, part.end);
+        row->setData(0, TaskRole, part.isTask);
+        row->setData(0, LabelRole, label);
+        row->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+        if (part.isTask) {
+            QFont font = row->font(0);
+            font.setBold(true);
+            row->setFont(0, font);
+        }
+        row->setToolTip(0, label + " · " + row->text(1) + " – " + playbackClockText(part.end - origin, true));
+        addRows(row, part.children, origin);
+    }
+}
+
+void populate(QTreeWidget* tree, const Experiment& bag, bool expandTasks)
 {
     tree->clear();
-    const auto fill = [&](QTreeWidgetItem* item, const ExperimentPart& part, const QString& label) {
-        item->setText(0, label);
-        item->setText(1, playbackClockText(part.begin - bag.origin, true));
-        item->setData(0, Qt::UserRole, part.begin);
-        item->setTextAlignment(1,Qt::AlignRight|Qt::AlignVCenter);
-        item->setToolTip(0, part.label + " · " + item->text(1) + " – " +
-                         playbackClockText(part.end - bag.origin, true));
-    };
-    for (const ExperimentPart& stage : bag.stages) {
-        auto* row = new QTreeWidgetItem(tree);
-        const int count = stage.parts.size();
-        fill(row, stage, count == 1 ? stage.label : stage.label + QStringLiteral(" ×%1").arg(count));
-        if (count > 1) {
-            for (int i = 0; i < count; ++i)
-                fill(new QTreeWidgetItem(row), bag.events.at(stage.parts[i]),
-                     QStringLiteral("片段 %1").arg(i + 1));
+    addRows(tree->invisibleRootItem(), bag.navigation(), bag.origin);
+    if (expandTasks) {
+        for (int i=0; i<tree->topLevelItemCount(); ++i) {
+            QTreeWidgetItem* row = tree->topLevelItem(i);
+            if (row->data(0, TaskRole).toBool() && row->childCount()) row->setExpanded(true);
         }
     }
+}
 
+QTreeWidgetItem* activeChild(QTreeWidgetItem* parent, qint64 stamp)
+{
+    // Children are ordered by start time. Find the last one that has started.
+    int lo = 0, hi = parent->childCount();
+    while (lo < hi) {
+        const int mid = lo + (hi-lo)/2;
+        if (parent->child(mid)->data(0, BeginRole).toLongLong() <= stamp) lo = mid + 1;
+        else hi = mid;
+    }
+    if (!lo) return nullptr;
+    QTreeWidgetItem* item = parent->child(lo-1);
+    return stamp <= item->data(0, EndRole).toLongLong() ? item : nullptr;
 }
 }
 
@@ -303,7 +349,7 @@ void RosbagPlaybackDialog::setupUi(QMainWindow* window)
     auto* stagesPage = new QWidget;
     auto* stageLayout = new QVBoxLayout(stagesPage);
     stageLayout->setContentsMargins(0,6,0,0);
-    auto* hint = new QLabel(tr("单击阶段即可从该处播放"));
+    auto* hint = new QLabel(tr("点名称从该处播放，点箭头展开或收起"));
     hint->setObjectName("stageHint");
     stageLayout->addWidget(hint);
     stageLayout->addWidget(m_stages,1);
@@ -313,7 +359,7 @@ void RosbagPlaybackDialog::setupUi(QMainWindow* window)
     split->setSizes({600,415});
     body->addWidget(split,1);
     connect(m_stages,&QTreeWidget::itemClicked,this,[this](QTreeWidgetItem* row) {
-        if (selected()) open(*selected(),row->data(0,Qt::UserRole).toLongLong());
+        if (selected()) open(*selected(),row->data(0,BeginRole).toLongLong());
     });
     m_progress = new QProgressBar;
     m_progress->setRange(0,100);
@@ -363,15 +409,37 @@ void RosbagPlaybackDialog::setupUi(QMainWindow* window)
     auto* stages = new QVBoxLayout(frame);
     stages->setContentsMargins(7,4,7,4);
     stages->setSpacing(2);
-    m_toggle = new QToolButton;
+    auto* heading = new QHBoxLayout;
+    heading->setSpacing(2);
+    m_stageTitle = new QPushButton;
+    m_stageTitle->setObjectName("phaseTitle");
+    m_stageTitle->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    m_stageTitle->setCursor(Qt::PointingHandCursor);
+    m_stageTitle->setAutoDefault(false);
+    m_stageTitle->setFixedHeight(scale.scaled(29));
+    auto* titleLayout = new QHBoxLayout(m_stageTitle);
+    titleLayout->setContentsMargins(0,0,6,0);
+    titleLayout->addStretch();
+    m_taskTime = new QLabel;
+    m_taskTime->setObjectName("phaseTaskTime");
+    m_taskTime->setAttribute(Qt::WA_TransparentForMouseEvents);
+    titleLayout->addWidget(m_taskTime);
+    heading->addWidget(m_stageTitle,1);
+    m_toggle = new PanelToggle;
     m_toggle->setObjectName("phaseToggle");
-    m_toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_toggle->setArrowType(Qt::RightArrow);
     m_toggle->setCheckable(true);
-    m_toggle->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
-    m_toggle->setMinimumHeight(scale.scaled(29));
-    m_toggle->setToolTip(tr("展开或收起实验阶段"));
-    stages->addWidget(m_toggle);
+    m_toggle->setCursor(Qt::PointingHandCursor);
+    m_toggle->setFixedSize(scale.scaled(29),scale.scaled(29));
+    m_toggle->setToolTip(tr("展开实验阶段"));
+    m_toggle->setAccessibleName(m_toggle->toolTip());
+    heading->addWidget(m_toggle);
+    stages->addLayout(heading);
+    connect(m_stageTitle,&QPushButton::clicked,this,[this]{
+        if (m_toggle->isChecked() && m_nav->rootIndex().isValid())
+            playAt(m_nav->rootIndex().data(BeginRole).toLongLong());
+        else
+            m_toggle->click();
+    });
     m_nav = stageTree("phaseNavigation");
     m_nav->setHeaderHidden(true);
     m_nav->setFrameShape(QFrame::NoFrame);
@@ -381,16 +449,22 @@ void RosbagPlaybackDialog::setupUi(QMainWindow* window)
     m_nav->hide();
     stages->addWidget(m_nav,1);
     connect(m_toggle,&QToolButton::toggled,this,[this](bool expanded){
-        m_toggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        m_toggle->setToolTip(expanded ? tr("收起实验阶段") : tr("展开实验阶段"));
+        m_toggle->setAccessibleName(m_toggle->toolTip());
         m_nav->setVisible(expanded);
+        highlightStage();
         resizeStages();
         if (expanded && m_marked) m_nav->scrollToItem(m_marked);
     });
-    connect(m_nav,&QTreeWidget::itemExpanded,this,&RosbagPlaybackDialog::resizeStages);
-    connect(m_nav,&QTreeWidget::itemCollapsed,this,&RosbagPlaybackDialog::resizeStages);
+    const auto onExpansion = [this] {
+        resizeStages();
+        highlightStage();
+    };
+    connect(m_nav,&QTreeWidget::itemExpanded,this,onExpansion);
+    connect(m_nav,&QTreeWidget::itemCollapsed,this,onExpansion);
     leavePlayback();
     connect(m_nav,&QTreeWidget::itemClicked,this,[this](QTreeWidgetItem* row){
-        playAt(row->data(0,Qt::UserRole).toLongLong());
+        playAt(row->data(0,BeginRole).toLongLong());
     });
     for (QPushButton* button : findChildren<QPushButton*>()) button->setAutoDefault(false);
     connect(m_search,&QLineEdit::returnPressed,this,[this]{m_list->setFocus();});
@@ -537,13 +611,13 @@ void RosbagPlaybackDialog::preview()
     m_bagPath->setText(bag->date + "  " + bag->clock + tr("    时长 ") +
                        playbackClockText(qint64(bag->duration)*1000000000));
     m_detailsPane->findChild<QLabel*>("stageHint")->setText(bag->stages.isEmpty() ?
-        tr("没有可定位的实验阶段") : tr("单击阶段即可从该处播放"));
+        tr("没有可定位的实验阶段") : tr("点名称从该处播放，点箭头展开或收起"));
     m_bagPath->setToolTip(bag->path);
     m_details->setPlainText(bag->detail);
     const RosbagInfo info = m_source->bagInfo();
     if (info.directory == bag->path && !info.warnings.isEmpty())
         m_details->appendPlainText(info.warnings.join('\n'));
-    populate(m_stages,*bag);
+    populate(m_stages,*bag,true);
 }
 
 void RosbagPlaybackDialog::chooseBag()
@@ -629,11 +703,18 @@ void RosbagPlaybackDialog::playAt(qint64 stamp)
     emit playbackStarting();
     if (m_nav->property("key").toString() != m_active.path) {
         m_marked = nullptr;
-        populate(m_nav, m_active);
+        m_currentStamp = -1;
+        populate(m_nav, m_active, false);
+        // A lone task is the heading. Show its motions directly, with no second fold.
+        QTreeWidgetItem* first = m_nav->topLevelItem(0);
+        const bool single = m_nav->topLevelItemCount()==1 && first->data(0,TaskRole).toBool()
+                            && first->childCount()>0;
+        m_nav->setRootIndex(single ? m_nav->model()->index(0,0) : QModelIndex());
+        m_taskTime->setText(single ? first->text(1) : QString());
         m_nav->setProperty("key",m_active.path);
     }
     if (!m_active.stages.isEmpty()) {
-        m_toggle->setText(tr("实验阶段    %1 段").arg(m_active.stages.size()));
+        highlightStage();
         m_panel->show();
         resizeStages();
     }
@@ -644,14 +725,14 @@ void RosbagPlaybackDialog::playAt(qint64 stamp)
 
 void RosbagPlaybackDialog::resizeStages()
 {
-    int rows = m_nav->topLevelItemCount();
-    for (int i=0; i<m_nav->topLevelItemCount() && rows<6; ++i) {
-        QTreeWidgetItem* row = m_nav->topLevelItem(i);
-        if (row->isExpanded()) rows += row->childCount();
-    }
+    int rows = 0;
+    QTreeWidgetItem* first = m_nav->topLevelItem(0);
+    if (m_nav->rootIndex().isValid()) first = first->child(0);
+    for (QTreeWidgetItem* row = first; row && rows < 6; row = m_nav->itemBelow(row))
+        ++rows;
     const int rowHeight = qMax(m_nav->fontMetrics().height()+8,m_nav->sizeHintForRow(0));
-    const int height = m_toggle->sizeHint().expandedTo(m_toggle->minimumSize()).height()+8
-        + (m_toggle->isChecked() ? 4+qMin(6,rows)*rowHeight : 0);
+    const int height = m_toggle->height()+8
+        + (m_toggle->isChecked() ? 7+qMin(6,rows)*rowHeight : 0);
     m_panel->resize(theme::UiScaleManager::instance().scaled(276),height);
     m_panel->setProperty("preferredHeight",height);
     emit stagePanelChanged();
@@ -671,25 +752,37 @@ void RosbagPlaybackDialog::updatePosition(qint64 relative, qint64 duration)
     if (!m_dragging && duration>0) m_position->setValue(int(100000.0*relative/duration));
     const QString time = playbackClockText(relative) + " / " + playbackClockText(duration);
     m_time->setText(time);
+    m_currentStamp = m_source->bagInfo().startTimeNs + relative;
+    highlightStage();
+}
+
+void RosbagPlaybackDialog::highlightStage()
+{
     if (!m_nav->topLevelItemCount()) return;
-    const qint64 stamp = m_source->bagInfo().startTimeNs + relative;
-    QTreeWidgetItem* match = nullptr;
-    QString current;
-    for (int i=0; i<m_active.stages.size(); ++i) {
-        const ExperimentPart& stage = m_active.stages[i];
-        if (stamp < stage.begin || stamp > stage.end) continue;
-        QTreeWidgetItem* row = m_nav->topLevelItem(i);
-        for (int j=0; j<stage.parts.size(); ++j) {
-            const ExperimentPart& part = m_active.events[stage.parts[j]];
-            if (part.begin <= stamp && stamp <= part.end) {
-                current = stage.label;
-                match = row->isExpanded() && row->childCount() ? row->child(j) : row;
-                break;
+    QTreeWidgetItem* root = activeChild(m_nav->invisibleRootItem(), m_currentStamp);
+    const bool single = m_nav->rootIndex().isValid();
+    QTreeWidgetItem* match = single ? nullptr : root;
+    QString title = tr("实验阶段");
+    if (root) {
+        const bool task = root->data(0, TaskRole).toBool();
+        QTreeWidgetItem* motion = task ? activeChild(root, m_currentStamp) : root;
+        if (task) title = root->data(0, LabelRole).toString();
+        if (motion) {
+            title += QStringLiteral("  ·  ") + motion->data(0, LabelRole).toString();
+            if (!task || single || root->isExpanded()) {
+                match = motion;
+                if (motion->isExpanded()) {
+                    if (QTreeWidgetItem* fragment = activeChild(motion, m_currentStamp))
+                        match = fragment;
+                }
             }
         }
     }
-    m_toggle->setText(tr("实验阶段    %1").arg(current.isEmpty() ?
-        tr("%1 段").arg(m_active.stages.size()) : current));
+    const bool open = m_toggle->isChecked();
+    if (open) title = single ? m_nav->rootIndex().data(LabelRole).toString() : tr("实验阶段");
+    if (m_stageTitle->text() != title) m_stageTitle->setText(title);
+    m_taskTime->setVisible(open && single);
+    m_stageTitle->setToolTip(open && single ? tr("从%1的起点播放").arg(title) : m_toggle->toolTip());
     if (match != m_marked || m_nav->currentItem()!=match) {
         m_marked = match;
         m_nav->setCurrentItem(match);
